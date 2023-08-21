@@ -60,24 +60,24 @@ template<
 struct Smem_tile_without_skews {
 
     // The size in bits of each element.
-    enum { BITS_PER_ELEMENT = BITS_PER_ELEMENT_ };
+    enum { BITS_PER_ELEMENT = BITS_PER_ELEMENT_ };  // 16
     // The size in bytes of a single STS.
-    enum { BYTES_PER_STS = BYTES_PER_STS_ };
+    enum { BYTES_PER_STS = BYTES_PER_STS_ };  // 16
     // The number of elements per STS.
-    enum { ELEMENTS_PER_STS = BYTES_PER_STS * 8 / BITS_PER_ELEMENT };
+    enum { ELEMENTS_PER_STS = BYTES_PER_STS * 8 / BITS_PER_ELEMENT };  // 8
     // To support arbitrary N, we pad some values to a power-of-2.
-    enum { N_WITH_PADDING = Next_power_of_two<N_>::VALUE };
+    enum { N_WITH_PADDING = Next_power_of_two<N_>::VALUE };  // 64(or 32 128) which depends on the value of dimension
     // The number of bytes per row without packing of rows.
-    enum { BYTES_PER_ROW_BEFORE_PACKING = N_WITH_PADDING * BITS_PER_ELEMENT / 8 };
+    enum { BYTES_PER_ROW_BEFORE_PACKING = N_WITH_PADDING * BITS_PER_ELEMENT / 8 };  // 128(or 64 256)
     // The number of bytes per row -- we want at least 128B per row.
-    enum { BYTES_PER_ROW = Max<BYTES_PER_ROW_BEFORE_PACKING, 128>::VALUE };
+    enum { BYTES_PER_ROW = Max<BYTES_PER_ROW_BEFORE_PACKING, 128>::VALUE };  // 128(or 128 256)
     // The number of rows in shared memory (two rows may be packed into a single one).
-    enum { ROWS = M_ * BYTES_PER_ROW_BEFORE_PACKING / BYTES_PER_ROW };
+    enum { ROWS = M_ * BYTES_PER_ROW_BEFORE_PACKING / BYTES_PER_ROW };  // M_(or M_/2 M_)
 
     // The number of threads per row.
-    enum { THREADS_PER_ROW_UNBOUNDED = BYTES_PER_ROW / BYTES_PER_STS };
+    enum { THREADS_PER_ROW_UNBOUNDED = BYTES_PER_ROW / BYTES_PER_STS };  // 8(or 8 16)
     // The number of threads per row.
-    enum { THREADS_PER_ROW = Min<Cta_tile::THREADS_PER_CTA, THREADS_PER_ROW_UNBOUNDED>::VALUE };
+    enum { THREADS_PER_ROW = Min<Cta_tile::THREADS_PER_CTA, THREADS_PER_ROW_UNBOUNDED>::VALUE };  // 8(or 8 16)
 
     // The number of STS per row.
     enum { STS_PER_ROW = BYTES_PER_ROW / THREADS_PER_ROW / BYTES_PER_STS };
@@ -267,6 +267,21 @@ struct Smem_tile_without_skews {
     // Move the write offset.
     inline __device__ void move_write_offset(int delta) {
         this->smem_write_offset_ += delta;
+    }
+
+    // Store to the tile in shared memory.
+    template< int N >
+    inline __device__ void store_naive(const Store_type (&data)[N], uint64_t = 0) {
+        int tidx = threadIdx.x;
+        int row = tidx / THREADS_PER_ROW, col = tidx % THREADS_PER_ROW;
+        uint32_t smem_th_base = this->smem_ + row * BYTES_PER_ROW + col * BYTES_PER_STS;
+        uint32_t smem_ptrs[N];
+        for (int i = 0; i < N; i++) {
+            smem_ptrs[i] = smem_th_base + i * ROWS_PER_STS * BYTES_PER_ROW;
+        }
+        if (!PARTIAL_STORE || (tidx_ / THREADS_PER_ROW < ROWS)) {
+            sts(smem_ptrs, data);
+        }
     }
 
     // Store to the tile in shared memory.
@@ -501,7 +516,7 @@ struct Smem_tile_row_a : public Smem_tile_without_skews<Cta_tile,
 };
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////
-
+// <Cta_tile_q, Row, 16, 2>
 template<
     // The dimensions of the tile computed by the CTA.
     typename Cta_tile,
@@ -907,7 +922,6 @@ struct Smem_tile_row_b : public Smem_tile_without_skews<Cta_tile,
 };
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////
-
 template<
     // The dimensions of the tile computed by the CTA.
     typename Cta_tile,

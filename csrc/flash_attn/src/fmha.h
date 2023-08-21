@@ -140,6 +140,7 @@ struct FMHA_fprop_params : public Qkv_params {
     at::PhiloxCudaState philox_args;
 
     bool is_bf16;
+    bool is_l2_attn;
     bool is_causal;
 
     int num_splits; // How many SMs per attention matrix.

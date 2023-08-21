@@ -421,14 +421,14 @@ struct Hmma_tile {
     static constexpr int M_PER_MMA = 16, N_PER_MMA = 16, K_PER_MMA = 16;
 
     // The number of elements computed with a single CTA-MMA.
-    static constexpr int M_PER_MMA_PER_CTA = M_PER_MMA * Cta_tile::WARPS_M,
-        N_PER_MMA_PER_CTA = N_PER_MMA * Cta_tile::WARPS_N,
-        K_PER_MMA_PER_CTA = K_PER_MMA * Cta_tile::WARPS_K;
+    static constexpr int M_PER_MMA_PER_CTA = M_PER_MMA * Cta_tile::WARPS_M,  // qk:16
+        N_PER_MMA_PER_CTA = N_PER_MMA * Cta_tile::WARPS_N,  // qk:64
+        K_PER_MMA_PER_CTA = K_PER_MMA * Cta_tile::WARPS_K;  // qk:16
 
     // The number of MMAs needed to compute the GEMM.
-    static constexpr int MMAS_M = DivUpConstexpr(Cta_tile::M, M_PER_MMA_PER_CTA),
-        MMAS_N = DivUpConstexpr(Cta_tile::N, N_PER_MMA_PER_CTA),
-        MMAS_K = DivUpConstexpr(Cta_tile::K, K_PER_MMA_PER_CTA);
+    static constexpr int MMAS_M = DivUpConstexpr(Cta_tile::M, M_PER_MMA_PER_CTA),  // qk:1
+        MMAS_N = DivUpConstexpr(Cta_tile::N, N_PER_MMA_PER_CTA),  // qk:4
+        MMAS_K = DivUpConstexpr(Cta_tile::K, K_PER_MMA_PER_CTA);  // qk:4
 
     // // The number of elements computed per warp.
     // static constexpr int M_PER_WARP = MMAS_M * M_PER_MMA,

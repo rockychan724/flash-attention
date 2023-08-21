@@ -44,7 +44,7 @@ void set_params_fprop(FMHA_fprop_params &params,
                       const size_t h,
                       const size_t d,
                       // device pointers
-                      const at::Tensor q,
+                      const at::Tensor q,  // TODO: 应该为引用类型，拷贝 Tensor 会影响性能
                       const at::Tensor k,
                       const at::Tensor v,
                       at::Tensor out,
@@ -55,6 +55,7 @@ void set_params_fprop(FMHA_fprop_params &params,
                       void *softmax_lse_d,
                       float p_dropout,
                       float softmax_scale,
+                      bool is_l2_attn,
                       bool is_causal,
                       int num_splits,
                       void *attn_mask,
@@ -130,6 +131,7 @@ void set_params_fprop(FMHA_fprop_params &params,
     TORCH_CHECK(p_dropout < 1.f);
     set_alpha(params.scale_dropout, params.rp_dropout, data_type);
 
+    params.is_l2_attn = is_l2_attn;
     params.is_causal = is_causal;
     params.num_splits = num_splits;
 }
@@ -176,6 +178,7 @@ void set_params_dgrad(FMHA_dgrad_params &params,
                      softmax_lse_d,
                      p_dropout,
                      softmax_scale,
+                     false,
                      is_causal,
                      num_splits,
                      attn_mask,
@@ -222,6 +225,7 @@ mha_fwd(const at::Tensor &q,         // total_q x num_heads x head_size, total_q
         const int max_seqlen_k_,
         const float p_dropout,
         const float softmax_scale,
+        const bool is_l2_attn,  // l2_attn: calculate the similarity of Q and K by L2 distance (euclidean distance)
         const bool zero_tensors,
         const bool is_causal,
         const bool return_softmax,
@@ -314,7 +318,7 @@ mha_fwd(const at::Tensor &q,         // total_q x num_heads x head_size, total_q
     } else if( max_seqlen_k_ <= 256 ) {
         max_seqlen_k = 256;
     }
-    int max_seqlen_q = ((max_seqlen_q_ + 16 - 1) / 16) * 16;
+    int max_seqlen_q = ((max_seqlen_q_ + 16 - 1) / 16) * 16;  // Round max_seqlen_k to multiples of 16
     bool loop = max_seqlen_k > blocksize_c;
 
     // Otherwise the kernel will be launched from cuda:0 device
@@ -357,6 +361,7 @@ mha_fwd(const at::Tensor &q,         // total_q x num_heads x head_size, total_q
                      softmax_lse.data_ptr(),
                      p_dropout,
                      softmax_scale,
+                     is_l2_attn,
                      is_causal,
                      num_splits,
                      attn_mask ? attn_mask->data_ptr() : nullptr,
@@ -716,6 +721,7 @@ mha_fwd_block(const at::Tensor &q,         // total_q x num_heads x head_size, t
                      softmax_lse.data_ptr(),
                      p_dropout,
                      softmax_scale,
+                     false,
                      is_causal,
                      /*num_splits=*/1,
                      nullptr, // attn_mask
@@ -898,7 +904,7 @@ mha_bwd_block(const at::Tensor &dout,  // total x num_heads, x head_size
 }
 
 
-PYBIND11_MODULE(TORCH_EXTENSION_NAME, m) {
+PYBIND11_MODULE(flash_attn_cuda, m) {
     m.doc() = "Fused Multi-head Self-attention";
     m.def("fwd", &mha_fwd, "Forward pass");
     m.def("bwd", &mha_bwd, "Backward pass");
