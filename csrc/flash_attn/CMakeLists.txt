@@ -68,9 +68,9 @@ include_directories(
 set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -g")
 pybind11_add_module(flash_attn_cuda
     fmha_api.cpp
-    # src/fmha_fwd_hdim32.cu
+    src/fmha_fwd_hdim32.cu
     src/fmha_fwd_hdim64.cu
-    # src/fmha_fwd_hdim128.cu
+    src/fmha_fwd_hdim128.cu
     # src/fmha_bwd_hdim32.cu
     src/fmha_bwd_hdim64.cu
     # src/fmha_bwd_hdim128.cu
