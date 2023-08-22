@@ -79,6 +79,9 @@ pybind11_add_module(flash_attn_cuda
     src/l2attn_fwd_hdim32.cu
     src/l2attn_fwd_hdim64.cu
     src/l2attn_fwd_hdim128.cu
+    src/l2attn_bwd_hdim32.cu
+    src/l2attn_bwd_hdim64.cu
+    src/l2attn_bwd_hdim128.cu
 )
 target_link_libraries(flash_attn_cuda PRIVATE
     # ${TORCH_LIBRARIES}

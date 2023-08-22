@@ -1091,6 +1091,16 @@ l2attn_fwd(const at::Tensor &q,         // total_q x num_heads x head_size, tota
     return result;
 }
 
+void run_l2attn_bwd(FMHA_dgrad_params &params, cudaStream_t stream, const bool configure) {
+  if (params.d <= 32) {
+      run_l2attn_bwd_hdim32(params, stream, configure);
+  } else if (params.d <= 64) {
+      run_l2attn_bwd_hdim64(params, stream, configure);
+  } else if (params.d <= 128) {
+      run_l2attn_bwd_hdim128(params, stream, configure);
+  }
+}
+
 std::vector<at::Tensor>
 l2attn_bwd(const at::Tensor &dout,  // total_q x num_heads x head_size
         const at::Tensor &q,   // total_q x num_heads x head_size, total_q := \sum_{i=0}^{b} s_i
@@ -1119,7 +1129,7 @@ l2attn_bwd(const at::Tensor &dout,  // total_q x num_heads x head_size
     bool is_sm80 = dprops->major == 8 && dprops->minor == 0;
     bool is_sm8x = dprops->major == 8 && dprops->minor >= 0;
     TORCH_CHECK(is_sm8x || is_sm75);
-    auto launch = &run_fmha_bwd;
+    auto launch = &run_l2attn_bwd;
 
     bool is_dropout = p_dropout > 0.0;
     auto stream = at::cuda::getCurrentCUDAStream().stream();
