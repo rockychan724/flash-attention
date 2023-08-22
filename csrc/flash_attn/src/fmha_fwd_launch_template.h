@@ -30,7 +30,6 @@ inline int num_splits_heuristic_fwd(int batch_nheads, int num_SMs, int ctas_per_
         efficiency.push_back(eff);
     }
     for (int num_splits = 1; num_splits <= max_splits; num_splits++) {
-        // printf("eff=%f, max_eff=%f\n", efficiency[num_splits-1], max_efficiency);
         if (efficiency[num_splits - 1] > 0.95 * max_efficiency) {
             // printf("num_splits chosen = %d\n", num_splits);
             return num_splits;
@@ -46,17 +45,13 @@ __global__ void fmha_fwd_loop_kernel(FMHA_fprop_params params) {
 
 template<typename Kernel_traits>
 void run_fmha_fwd_loop(Launch_params<FMHA_fprop_params> &launch_params) {
-    constexpr int blocksize_c = Kernel_traits::Cta_tile_p::N;  // 256
-    const int loop_steps = (launch_params.params.seqlen_k + blocksize_c - 1) / blocksize_c;  // ceil(1024/256)=4
+    constexpr int blocksize_c = Kernel_traits::Cta_tile_p::N;
+    const int loop_steps = (launch_params.params.seqlen_k + blocksize_c - 1) / blocksize_c;
 
     constexpr int smem_size_softmax_lse = Kernel_traits::Smem_dp_sum::BYTES_PER_TILE;
     // Don't need smem_size_softmax_lse if we're not looping
-    // const int smem_size = fmha::get_dynamic_smem_size<Kernel_traits>()
-        // + (loop_steps > 1 ? smem_size_softmax_lse : 0);
-    const int smem_size = (launch_params.params.is_l2_attn ? fmha::get_dynamic_smem_size_for_l2attn<Kernel_traits>() : fmha::get_dynamic_smem_size<Kernel_traits>())
-        + (loop_steps > 1 ? smem_size_softmax_lse : 0);  
-
-    // printf("*** smem_size = %d, softmax_lse = %d\n", smem_size, smem_size_softmax_lse);
+    const int smem_size = fmha::get_dynamic_smem_size<Kernel_traits>()
+        + (loop_steps > 1 ? smem_size_softmax_lse : 0);
 
     bool has_attn_mask = !(launch_params.params.attn_mask_ptr == nullptr);
     bool has_attn_bias = !(launch_params.params.attn_bias_ptr == nullptr);
@@ -195,8 +190,8 @@ void run_fmha_fwd_loop(Launch_params<FMHA_fprop_params> &launch_params) {
                     cudaError status_ = cudaOccupancyMaxActiveBlocksPerMultiprocessor(
                         &ctas_per_sm, kernel, Kernel_traits::THREADS, smem_size);
                     auto dprops = at::cuda::getCurrentDeviceProperties();
-                    constexpr int M = Kernel_traits::Cta_tile_p::M;
                     // printf("CTAS_PER_SM = %d, nSMs = %d\n", ctas_per_sm, dprops->multiProcessorCount);
+                    constexpr int M = Kernel_traits::Cta_tile_p::M;
                     launch_params.params.num_splits = num_splits_heuristic_fwd(
                         launch_params.params.b * launch_params.params.h, dprops->multiProcessorCount,
                         ctas_per_sm,
@@ -204,7 +199,6 @@ void run_fmha_fwd_loop(Launch_params<FMHA_fprop_params> &launch_params) {
                     );
                 }
                 // printf("smem_size = %d\n", smem_size);
-                // printf("*** num_splits = %d\n", launch_params.params.num_splits);
                 dim3 grid(launch_params.params.b, launch_params.params.h, launch_params.params.num_splits);
                 kernel<<<grid, Kernel_traits::THREADS, smem_size, launch_params.stream>>>(
                     launch_params.params);

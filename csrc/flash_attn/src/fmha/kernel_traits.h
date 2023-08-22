@@ -40,11 +40,11 @@ struct FMHA_kernel_traits {
     using Cta_tile_o = fmha::Cta_tile_extd<STEP, D, S, WARPS_M, 1, WARPS_N>;
 
     // Do we use one buffer for K and V.
-    static constexpr bool SHARE_SMEM_FOR_K_AND_V = (FLAGS & 0x08u) != 0u;  // true
+    static constexpr bool SHARE_SMEM_FOR_K_AND_V = (FLAGS & 0x08u) != 0u;  // fwd:true bwd:false
     // Do we keep K in registers.
-    static constexpr bool K_IN_REGS = (FLAGS & 0x10u) == 0u;  // true
+    static constexpr bool K_IN_REGS = (FLAGS & 0x10u) == 0u;  // fwd:true bwd:true
     // Do we keep V in registers.
-    static constexpr bool V_IN_REGS = (FLAGS & 0x100u) == 0u;  // true
+    static constexpr bool V_IN_REGS = (FLAGS & 0x100u) == 0u;  // fwd:true bwd:false
 
     // The global memory tile to load Q.
     using Gmem_tile_q = fmha::Gmem_tile_qkv<Cta_tile_p, fmha::BITS_PER_ELEMENT_A, STEP, D>;

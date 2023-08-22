@@ -71,11 +71,14 @@ pybind11_add_module(flash_attn_cuda
     src/fmha_fwd_hdim32.cu
     src/fmha_fwd_hdim64.cu
     src/fmha_fwd_hdim128.cu
-    # src/fmha_bwd_hdim32.cu
+    src/fmha_bwd_hdim32.cu
     src/fmha_bwd_hdim64.cu
-    # src/fmha_bwd_hdim128.cu
+    src/fmha_bwd_hdim128.cu
     src/fmha_block_fprop_fp16_kernel.sm80.cu
     src/fmha_block_dgrad_fp16_kernel_loop.sm80.cu
+    src/l2attn_fwd_hdim32.cu
+    src/l2attn_fwd_hdim64.cu
+    src/l2attn_fwd_hdim128.cu
 )
 target_link_libraries(flash_attn_cuda PRIVATE
     # ${TORCH_LIBRARIES}

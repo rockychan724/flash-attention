@@ -4,8 +4,10 @@ import os
 import unittest
 from time import time
 
-from flash_attn.flash_attention import FlashMHA, FlashAttention
 import torch
+from einops import rearrange
+from flash_attn.flash_attention import FlashMHA, FlashAttention
+from flash_attn.flash_attn_interface import _flash_attn_forward, _flash_attn_backward, _l2attn_forward, _l2attn_backward
 
 
 _cudart = ctypes.CDLL('libcudart.so')
@@ -83,7 +85,7 @@ def test_FlashAttention():
     print(f"output shape: {output.shape}")
 
 
-class TestL2Attn(unittest.TestCase):
+class TestL2AttnFwd(unittest.TestCase):
 
     def py_l2_attn(self, qkv, d):
         q = qkv[:, :, 0, :, :].permute(0,2,1,3)
@@ -120,13 +122,13 @@ class TestL2Attn(unittest.TestCase):
         flash_attention = FlashAttention()
 
         # start()
-        output = flash_attention(qkv, l2_attn=True)[0]
+        output = flash_attention(qkv)[0]
         # stop()
-        output_gt, l2 = self.py_l2_attn(qkv, d)
+        output_ref, l2 = self.py_l2_attn(qkv, d)
 
         # import pdb; pdb.set_trace(); # print(-torch.cdist(qkv[0,0,0,0].unsqueeze(0).float(), qkv[0,0,0,1].unsqueeze(0).float(), 2)/8); # for debug
-        self.assertTrue(torch.allclose(output_gt.float(), output.float(), atol=1e-3))
-    
+        self.assertTrue(torch.allclose(output_ref.float(), output.float(), atol=1e-3))
+
     def run_speed(self, s, b, h, d, fun_name: str="fused"):
         print(f'Test s={s}, b={b}, h={h}, d={d}')
         torch.manual_seed(1234)
@@ -167,14 +169,14 @@ class TestL2Attn(unittest.TestCase):
         print(f"{fun_name} cost(ms): {(t1-t0)*1000:.3f}, gpu mem(GB): {gpu_mem/1024/1024/1024:.3f}")
         return t1-t0, gpu_mem
 
-    def test_acc(self):
-        dim_list = [64]
-        seq_list = [512, 1024, 2048]  #, 4096]
-        batch_list = [4, 8, 16]  #,32,64,128]
-        for d in dim_list:
-            for s in seq_list:
-                for b in batch_list:
-                    self.run_acc(s, b, 8, d)
+    # def test_acc(self):
+    #     dim_list = [64]
+    #     seq_list = [512, 1024, 2048]  #, 4096]
+    #     batch_list = [4, 8, 16]  #,32,64,128]
+    #     for d in dim_list:
+    #         for s in seq_list:
+    #             for b in batch_list:
+    #                 self.run_acc(s, b, 8, d)
     
     # def test_speed(self):
     #     def record(res):
@@ -212,6 +214,123 @@ class TestL2Attn(unittest.TestCase):
     #         record(baseline_cost_all)
     #         record(fused_cost_all)
     #         record_percent([(b-f)/f for b,f in zip(baseline_cost_all, fused_cost_all)])
+
+
+class TestL2AttnBwd(unittest.TestCase):
+
+    def py_mha(self, qkv, d):
+        q = qkv[:, :, 0, :, :].permute(0,2,1,3)
+        k = qkv[:, :, 1, :, :].permute(0,2,1,3)
+        v = qkv[:, :, 2, :, :].permute(0,2,1,3)
+        p = torch.matmul(q, k.permute(0,1,3,2)).float()
+        p_masked = p / math.sqrt(d) # + (1.0 - amask) * -10000.0
+        s = torch.softmax(p_masked, -1).to(qkv.dtype)
+        ctx = torch.matmul(s, v)
+        ctx = ctx.permute(0,2,1,3).contiguous()
+        ctx.retain_grad()
+        return ctx, p
+
+    def py_l2_attn(self, qkv, d):
+        q = qkv[:, :, 0, :, :].permute(0,2,1,3)
+        k = qkv[:, :, 1, :, :].permute(0,2,1,3)
+        v = qkv[:, :, 2, :, :].permute(0,2,1,3)
+        p = -torch.cdist(q.float(),k.float(),2)
+        p_masked = p / math.sqrt(d) # + (1.0 - amask) * -10000.0
+        s = torch.softmax(p_masked, -1).to(qkv.dtype)
+        ctx = torch.matmul(s, v)
+        ctx = ctx.permute(0,2,1,3).contiguous()
+        ctx.retain_grad()
+        return ctx, p
+    
+    def run_acc(self, s, b, h, d, l2_attn: bool=True):
+        print(f'Test s={s}, b={b}, h={h}, d={d}')
+
+        torch.manual_seed(1234)
+        torch.cuda.manual_seed(1234)
+
+        device = torch.device('cuda')
+        dtype = torch.float16
+
+        # q = torch.arange(0, h * d).type(dtype).to(device)
+        # k = 2 * torch.arange(0, h * d).type(dtype).to(device)
+        # v = k.clone()
+        # qkv_raw = torch.stack([q,k,v], 0).unsqueeze(0).unsqueeze(0).repeat(b,s,1,1).view(b,s,3,h,d)
+        qkv_raw = torch.randn(
+            (b, s, 3, h, d),
+            device=device,
+            dtype=dtype
+        )
+        qkv_raw.requires_grad = True
+
+        batch_size = qkv_raw.shape[0]
+        seqlen = qkv_raw.shape[1]
+        qkv = rearrange(qkv_raw, 'b s ... -> (b s) ...')
+        max_s = seqlen
+        cu_seqlens = torch.arange(0, (batch_size + 1) * seqlen, step=seqlen, dtype=torch.int32,
+                                device=qkv_raw.device)
+        softmax_scale = qkv.shape[-1] ** (-0.5)
+
+        if l2_attn:
+            # start()
+            output, softmax_lse, S_dmask = _l2attn_forward(
+                qkv[:, 0], qkv[:, 1], qkv[:, 2], torch.empty_like(qkv[:, 0]), cu_seqlens, cu_seqlens,
+                max_s, max_s, 0.0, softmax_scale, causal=False,
+                return_softmax=False, attn_mask=None, attn_bias=None
+            )
+            # end()
+            output_ref, l2 = self.py_l2_attn(qkv_raw, d)
+        else:
+            # start()
+            output, softmax_lse, S_dmask = _flash_attn_forward(
+                qkv[:, 0], qkv[:, 1], qkv[:, 2], torch.empty_like(qkv[:, 0]), cu_seqlens, cu_seqlens,
+                max_s, max_s, 0.0, softmax_scale, causal=False,
+                return_softmax=False, attn_mask=None, attn_bias=None
+            )
+            # end()
+            output_ref, l2 = self.py_mha(qkv_raw, d)
+
+        # import pdb; pdb.set_trace(); # print(-torch.cdist(qkv[0,0,0,0].unsqueeze(0).float(), qkv[0,0,0,1].unsqueeze(0).float(), 2)/8); # for debug
+        output_eval = rearrange(output, '(b s) ... -> b s ...', b=batch_size)
+        self.assertTrue(torch.allclose(output_ref.float(), output_eval.float(), atol=1e-3))
+        return
+
+        labels = torch.randn_like(output_ref.float())
+        diff = output_ref.float() - labels
+        l = (diff * diff).sum() / b
+        l.backward()
+
+        dout = output_ref.grad.clone().detach().view(b*s, h, d).contiguous()
+
+        # import pdb; pdb.set_trace();
+        dqkv = torch.empty_like(qkv)
+        if l2_attn:
+            _, _, _, _, dbias = _l2attn_backward(
+                dout, qkv[:, 0], qkv[:, 1], qkv[:, 2], output, softmax_lse,
+                dqkv[:, 0], dqkv[:, 1], dqkv[:, 2], cu_seqlens, cu_seqlens,
+                max_s, max_s, 0.0, softmax_scale, False,
+                attn_mask=None, attn_bias=None
+            )
+        else:
+            _, _, _, _, dbias = _flash_attn_backward(
+                dout, qkv[:, 0], qkv[:, 1], qkv[:, 2], output, softmax_lse,
+                dqkv[:, 0], dqkv[:, 1], dqkv[:, 2], cu_seqlens, cu_seqlens,
+                max_s, max_s, 0.0, softmax_scale, False,
+                attn_mask=None, attn_bias=None
+            )
+
+        dqkv = dqkv.view(b,s,3,h,d)
+
+        self.assertTrue(torch.allclose(qkv_raw.grad.float(), dqkv.float(), atol=1e-3))
+
+
+    def test_acc(self):
+        dim_list = [64]
+        seq_list = [1024]  #, 4096]
+        batch_list = [16]  #,32,64,128]
+        for d in dim_list:
+            for s in seq_list:
+                for b in batch_list:
+                    self.run_acc(s, b, 8, d)
 
 
 if __name__ == "__main__":

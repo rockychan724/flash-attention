@@ -102,7 +102,7 @@ struct L2Dist_Q_K {
     }
 
     template<typename Acc, int M, int N>
-    __device__ inline void cal_l2(Acc (&acc_p)[M][N], int tidx, int l) {
+    __device__ inline void operator()(Acc (&acc_p)[M][N], int tidx, int l) {
         // Do this part of P = l2(Q - K).
         int warp_id = tidx / WARP_SIZE;
         int lane_id = tidx % WARP_SIZE;
@@ -169,6 +169,22 @@ struct L2Dist_Q_K {
                 }
             }
         }
+    }
+
+    __device__ inline void load_q() {
+        
+    }
+
+    __device__ inline void reload_q() {
+        
+    }
+
+    __device__ inline void load_k() {
+
+    }
+
+    __device__ inline void reload_k() {
+
     }
 
     half *smem_q_ptr_, *smem_k_ptr_;

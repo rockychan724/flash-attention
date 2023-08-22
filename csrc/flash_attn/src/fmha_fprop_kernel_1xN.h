@@ -32,8 +32,6 @@
 #include <fmha/kernel_traits.h>
 #include <fmha/utils.h>
 #include "gemm_q_k.h"
-#include "l2dist_attn_q_k.h"
-
 namespace fmha {
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -73,7 +71,7 @@ inline __device__ void device_1xN_(const Params &params, const int bidb, const i
     // The global memory tile to store O.
     using Gmem_tile_o = typename Kernel_traits::Gmem_tile_o;
     using Gmem_tile_o_tmp = fmha::Gmem_tile_o<Cta_tile_o, 4>;
-    // The shared memory tile to swizzle O.  // TODO: What does "swizzle" mean?
+    // The shared memory tile to swizzle O.
     using Smem_tile_o = typename Kernel_traits::Smem_tile_o;
 
     using Gmem_tile_s = typename Kernel_traits::Gmem_tile_s;
@@ -82,8 +80,7 @@ inline __device__ void device_1xN_(const Params &params, const int bidb, const i
 
     using Smem_softmax_sum = typename Kernel_traits::Smem_dp_sum;
 
-    // using Gemm1 = Gemm_Q_K<Kernel_traits, Kernel_traits::K_IN_REGS, elem_type>;
-    using Gemm1 = L2Dist_Q_K<Kernel_traits, elem_type>;
+    using Gemm1 = Gemm_Q_K<Kernel_traits, Kernel_traits::K_IN_REGS, elem_type>;
 
     using Softmax = fmha::Softmax<Cta_tile_p, Kernel_traits>;
 
@@ -124,7 +121,7 @@ inline __device__ void device_1xN_(const Params &params, const int bidb, const i
 
     Gmem_softmax_sum gmem_softmax_lse(params.softmax_lse_ptr, params, tidx);
 
-    // Wind gmem tiles to the correct position.  // TODO: to get known
+    // Wind gmem tiles to the correct position.
     static_assert(Cta_tile_p::N % Cta_tile_p::M == 0);
     int begin = Is_causal ? loop_step_idx * Cta_tile_p::N / Cta_tile_p::M : 0;
     // We want begin to be a multiple of gridDim.z
@@ -196,7 +193,7 @@ inline __device__ void device_1xN_(const Params &params, const int bidb, const i
     }
 
     // Commit the data for Q and V to shared memory.
-    gmem_q.commit_naive(gemm_q_k.smem_q);
+    gmem_q.commit(gemm_q_k.smem_q);
     gmem_v.commit(smem_v);
 
     // const uint32_t scale_bmm1 = reinterpret_cast<const uint32_t&>(params.scale_bmm1);
@@ -207,13 +204,13 @@ inline __device__ void device_1xN_(const Params &params, const int bidb, const i
 
     // Commit the data for K to shared memory.
     if( !Kernel_traits::SHARE_SMEM_FOR_K_AND_V ) {
-        gmem_k.commit_naive(gemm_q_k.smem_k);
+        gmem_k.commit(gemm_q_k.smem_k);
     }
 
     __syncthreads();
 
-    // // Load the fragments for Q.
-    // gemm_q_k.load_q();
+    // Load the fragments for Q.
+    gemm_q_k.load_q();
 
     // Load the fragments for V. We keep the data in registers during the entire kernel.
     typename Smem_tile_v::Fragment frag_v[Mma_tile_o::MMAS_K][Mma_tile_o::MMAS_N];
@@ -228,36 +225,14 @@ inline __device__ void device_1xN_(const Params &params, const int bidb, const i
         __syncthreads();
 
         // Commit the data to shared memory for V.
-        gmem_k.commit_naive(gemm_q_k.smem_k);
+        gmem_k.commit(gemm_q_k.smem_k);
 
         // Make sure the data is in shared memory.
         __syncthreads();
     }
 
-    // if (blockIdx.x==0 && blockIdx.y==0 && blockIdx.z==0 && loop_step_idx==0) {
-    //     int row = tidx / 8;
-    //     int col = tidx % 8;
-    //     half *temp_q = gemm_q_k.smem_q_ptr_ + row * 64 + col * 8;
-    //     printf("idx= %d loop_step_idx=%d smem_q[%d][%d]={%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f}\n", tidx, loop_step_idx, row, col*8,
-    //             __half2float(temp_q[0]), __half2float(temp_q[1]),
-    //             __half2float(temp_q[2]), __half2float(temp_q[3]),
-    //             __half2float(temp_q[4]), __half2float(temp_q[5]),
-    //             __half2float(temp_q[6]), __half2float(temp_q[7]));
-    //     // int row = tidx; 
-    //     // half *temp_k = (half *)gemm_q_k.smem_k.smem_ptr_ + row * 128;  // each thread print two rows elts.
-    //     // printf("idx= %d smem_k[%d]={%.3f,%.3f,%.3f,%.3f,...,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,...,%.3f,%.3f,%.3f,%.3f}\n", tidx, row, 
-    //     //         __half2float(temp_k[0]), __half2float(temp_k[1]),
-    //     //         __half2float(temp_k[2]), __half2float(temp_k[3]),
-    //     //         __half2float(temp_k[60]), __half2float(temp_k[61]),
-    //     //         __half2float(temp_k[62]), __half2float(temp_k[63]),
-    //     //         __half2float(temp_k[64]), __half2float(temp_k[65]),
-    //     //         __half2float(temp_k[66]), __half2float(temp_k[67]),
-    //     //         __half2float(temp_k[124]), __half2float(temp_k[125]),
-    //     //         __half2float(temp_k[126]), __half2float(temp_k[127]));
-    // }
-
-    // // Load the fragments for K. 
-    // gemm_q_k.load_k();
+    // Load the fragments for K. 
+    gemm_q_k.load_k();
 
     // Create the object to do the softmax.
     Softmax softmax(params, &smem_[Gemm1::SMEM_OFFSET_SOFTMAX], tidx);
@@ -276,8 +251,7 @@ inline __device__ void device_1xN_(const Params &params, const int bidb, const i
         fmha::Clear_accumulator<typename fmha::Accumulator_type, Cta_tile_p::WARPS_K>::apply(acc_p);
 
         // Do this part of P = Q * K^T.
-        // gemm_q_k(acc_p);
-        gemm_q_k.cal_l2(acc_p, tidx, l);
+        gemm_q_k(acc_p);
 
         // if ((threadIdx.x == 0) && (blockIdx.x == 0) && (blockIdx.y == 0) && (l == 0))  {
         //     printf("acc_p=%.6f, %.6f\n", acc_p[0][0].elt(0), acc_p[0][0].elt(1));
@@ -426,7 +400,7 @@ inline __device__ void device_1xN_(const Params &params, const int bidb, const i
 
         // Commit the values for Q into shared memory.
         if (l + step_stride < steps) {
-            gmem_q.commit_naive(gemm_q_k.smem_q);
+            gmem_q.commit(gemm_q_k.smem_q);
         }
 
         if (Is_dropout && encode_dropout_in_sign_bit) {
@@ -556,13 +530,13 @@ inline __device__ void device_1xN_(const Params &params, const int bidb, const i
 
         // Move to the next part of the output.
         if (!(Is_first && Is_last)) { gmem_o_tmp.move(step_stride); }
-        // gemm_q_k.reload_k();
+        gemm_q_k.reload_k();
 
         // Make sure we are reading from the correct buffer.
         gemm_q_k.smem_q.move_to_next_read_buffer();
         // Trigger the load from shared memory for the next series of Q values.
         if (l + step_stride < steps) {
-            // gemm_q_k.reload_q();
+            gemm_q_k.reload_q();
         }
     }  // Outer loop over the sequence length.
 }
@@ -589,16 +563,13 @@ inline __device__ void device_1xN_loop(const Params &params) {
     auto seeds = at::cuda::philox::unpack(params.philox_args);
     Philox ph(std::get<0>(seeds), 0, std::get<1>(seeds) + (bidb * params.h + bidh) * 32 + tidx % 32);
     constexpr int M = Kernel_traits::Cta_tile_p::M;
-    const int STEPS = (params.seqlen_q + M - 1) / M;  // 1024/16=64
+    const int STEPS = (params.seqlen_q + M - 1) / M;
 
     constexpr int blocksize_c = Kernel_traits::Cta_tile_p::N;
     if (params.seqlen_k == blocksize_c) {
         fmha::device_1xN_<Kernel_traits, Is_dropout, Is_causal, Return_softmax, Need_attn_mask, Need_attn_bias, true, true>(params, bidb, bidh, STEPS, ph, 0);
     } else {
         const int max_loop_steps = (params.seqlen_k + blocksize_c - 1) / blocksize_c;
-        // flash-attention 的外循环：
-        // for 1<=j<=T_c do
-        //     ...
         fmha::device_1xN_<Kernel_traits, Is_dropout, Is_causal, Return_softmax, Need_attn_mask, Need_attn_bias, true, false>(params, bidb, bidh, STEPS, ph, 0);
         for (int loop_step_idx = 1; loop_step_idx < max_loop_steps - 1; loop_step_idx++) {
             fmha::device_1xN_<Kernel_traits, Is_dropout, Is_causal, Return_softmax, Need_attn_mask, Need_attn_bias, false, false>(params, bidb, bidh, STEPS, ph, loop_step_idx);

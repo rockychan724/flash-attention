@@ -922,6 +922,7 @@ struct Smem_tile_row_b : public Smem_tile_without_skews<Cta_tile,
 };
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////
+
 template<
     // The dimensions of the tile computed by the CTA.
     typename Cta_tile,

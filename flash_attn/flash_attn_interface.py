@@ -11,7 +11,7 @@ def _get_block_size(device, head_dim, is_dropout):
 
 
 def _flash_attn_forward(q, k, v, out, cu_seqlens_q, cu_seqlens_k, max_seqlen_q, max_seqlen_k,
-                        dropout_p, softmax_scale, l2_attn, causal, return_softmax, num_splits=0,
+                        dropout_p, softmax_scale, causal, return_softmax, num_splits=0,
                         generator=None, attn_mask=None, attn_bias=None):
     """
     num_splits: how much to parallelize over the seqlen_q dimension. num_splits=0 means
@@ -20,7 +20,7 @@ def _flash_attn_forward(q, k, v, out, cu_seqlens_q, cu_seqlens_k, max_seqlen_q, 
     """
     softmax_lse, *rest = flash_attn_cuda.fwd(
         q, k, v, out, cu_seqlens_q, cu_seqlens_k, max_seqlen_q, max_seqlen_k, dropout_p,
-        softmax_scale, l2_attn, False, causal, return_softmax, num_splits, generator, attn_mask, attn_bias
+        softmax_scale, False, causal, return_softmax, num_splits, generator, attn_mask, attn_bias
     )
     # if out.isnan().any() or softmax_lse.isnan().any():
     #     breakpoint()
@@ -49,18 +49,57 @@ def _flash_attn_backward(dout, q, k, v, out, softmax_lse, dq, dk, dv, cu_seqlens
     return dq, dk, dv, softmax_d, dbias
 
 
+def _l2attn_forward(q, k, v, out, cu_seqlens_q, cu_seqlens_k, max_seqlen_q, max_seqlen_k,
+                        dropout_p, softmax_scale, causal, return_softmax, num_splits=0,
+                        generator=None, attn_mask=None, attn_bias=None):
+    """
+    num_splits: how much to parallelize over the seqlen_q dimension. num_splits=0 means
+    it will be set by an internal heuristic. We're exposing num_splits mostly for benchmarking.
+    Don't change it unless you know what you're doing.
+    """
+    softmax_lse, *rest = flash_attn_cuda.l2attn_fwd(
+        q, k, v, out, cu_seqlens_q, cu_seqlens_k, max_seqlen_q, max_seqlen_k, dropout_p,
+        softmax_scale, False, causal, return_softmax, num_splits, generator, attn_mask, attn_bias
+    )
+    # if out.isnan().any() or softmax_lse.isnan().any():
+    #     breakpoint()
+    S_dmask = rest[0] if return_softmax else None
+    return out, softmax_lse, S_dmask
+
+
+def _l2attn_backward(dout, q, k, v, out, softmax_lse, dq, dk, dv, cu_seqlens_q, cu_seqlens_k,
+                         max_seqlen_q, max_seqlen_k, dropout_p, softmax_scale, causal, num_splits=0,
+                         generator=None, attn_mask=None, attn_bias=None):
+    """
+    num_splits: whether to parallelize over the seqlen_k dimension (num_splits > 1) or
+    not (num_splits = 1). num_splits=0 means it will be set by an internal heuristic.
+    Any value above 1 will call the same kernel (i.e. num_splits=2 would call the same kernel
+    as num_splits=3), so effectively the choices are 0, 1, and 2.
+    This hyperparameter can be tuned for performance, but default value (heuristic) should work fine.
+    """
+    dout = dout.contiguous()  # CUDA code assumes that dout is contiguous
+    softmax_d, *rest = flash_attn_cuda.l2attn_bwd(
+        dout, q, k, v, out, softmax_lse, dq, dk, dv, cu_seqlens_q, cu_seqlens_k,
+        max_seqlen_q, max_seqlen_k, dropout_p, softmax_scale, False, causal, num_splits, generator,
+        attn_mask, attn_bias)
+    # if dk.isnan().any() or dk.isnan().any() or dv.isnan().any() or softmax_d.isnan().any():
+    #     breakpoint()
+    dbias = None if attn_bias is None else rest[0]
+    return dq, dk, dv, softmax_d, dbias
+
+
 class FlashAttnQKVPackedFunc(torch.autograd.Function):
 
     @staticmethod
     def forward(ctx, qkv, cu_seqlens, max_seqlen, attn_mask, attn_bias,
-                dropout_p, softmax_scale, l2_attn, causal, return_softmax):
+                dropout_p, softmax_scale, causal, return_softmax):
         # Save rng_state because the backward pass will regenerate the dropout mask
         rng_state = torch.cuda.get_rng_state() if dropout_p > 0 else None
         if softmax_scale is None:
             softmax_scale = qkv.shape[-1] ** (-0.5)
         out, softmax_lse, S_dmask = _flash_attn_forward(
             qkv[:, 0], qkv[:, 1], qkv[:, 2], torch.empty_like(qkv[:, 0]), cu_seqlens, cu_seqlens,
-            max_seqlen, max_seqlen, dropout_p, softmax_scale, l2_attn=l2_attn, causal=causal,
+            max_seqlen, max_seqlen, dropout_p, softmax_scale, causal=causal,
             return_softmax=return_softmax, attn_mask=attn_mask, attn_bias=attn_bias
         )
         ctx.save_for_backward(qkv, out, softmax_lse, cu_seqlens, rng_state, attn_mask, attn_bias)
@@ -258,7 +297,7 @@ class FlashAttnQKVPackedSplitFunc(torch.autograd.Function):
 
 
 def flash_attn_unpadded_qkvpacked_func(qkv, cu_seqlens, max_seqlen, dropout_p, softmax_scale=None,
-                                       l2_attn=False, causal=False, return_attn_probs=False,
+                                       causal=False, return_attn_probs=False,
                                        attn_mask=None, attn_bias=None):
     """dropout_p should be set to 0.0 during evaluation
     Arguments:
@@ -284,7 +323,7 @@ def flash_attn_unpadded_qkvpacked_func(qkv, cu_seqlens, max_seqlen, dropout_p, s
     """
     return FlashAttnQKVPackedFunc.apply(qkv, cu_seqlens, max_seqlen,
                                         attn_mask, attn_bias, dropout_p, softmax_scale,
-                                        l2_attn, causal, return_attn_probs)
+                                        causal, return_attn_probs)
 
 
 def flash_attn_unpadded_kvpacked_func(q, kv, cu_seqlens_q, cu_seqlens_k, max_seqlen_q, max_seqlen_k,
