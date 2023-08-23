@@ -132,15 +132,15 @@ struct L2Dist_Q_K {
                         half *k_row = this_warp_k + col * ELTS_PER_ROW_Q_K;
                         cal_dist_pow_sum(&acc_p[mi][ni].elt(di), q_row, k_row, Mma_tile_p::K_PER_MMA/*16*/);
                         float temp = acc_p[mi][ni].elt(di);
-                        // if (blockIdx.x==0 && blockIdx.y==0 && blockIdx.z==0 && tidx==0 && l==0) {
-                        //     printf("cal_l2: tidx= %d lane_id= %d l= %d, ki= %d acc_p[%d][%d].elt(%d)=%.3f, q_row[%d]={%.3f,%.3f,%3.f,%.3f,%.3f,%.3f,%3.f,%.3f}, k_row[%d]={%.3f,%.3f,%3.f,%.3f,%.3f,%.3f,%3.f,%.3f}\n",
-                        //         tidx,lane_id,l,ki,mi,ni,di,temp,row,
-                        //         __half2float(q_row[0]),__half2float(q_row[1]),__half2float(q_row[2]),__half2float(q_row[3]),
-                        //         __half2float(q_row[12]),__half2float(q_row[13]),__half2float(q_row[14]),__half2float(q_row[15]),col,
-                        //         __half2float(k_row[0]),__half2float(k_row[1]),__half2float(k_row[2]),__half2float(k_row[3]),
-                        //         __half2float(k_row[12]),__half2float(k_row[13]),__half2float(k_row[14]),__half2float(k_row[15])
-                        //     );
-                        // }
+                        if (blockIdx.x==0 && blockIdx.y==0 && blockIdx.z==0 && tidx==0 && l==0 && ki==3) {
+                            printf("cal_l2: tidx= %d lane_id= %d l= %d, ki= %d acc_p[%d][%d].elt(%d)=%.3f, q_row[%d]={%.3f,%.3f,%3.f,%.3f,%.3f,%.3f,%3.f,%.3f}, k_row[%d]={%.3f,%.3f,%3.f,%.3f,%.3f,%.3f,%3.f,%.3f}\n",
+                                tidx,lane_id,l,ki,mi,ni,di,temp,row,
+                                __half2float(q_row[0]),__half2float(q_row[1]),__half2float(q_row[2]),__half2float(q_row[3]),
+                                __half2float(q_row[12]),__half2float(q_row[13]),__half2float(q_row[14]),__half2float(q_row[15]),col,
+                                __half2float(k_row[0]),__half2float(k_row[1]),__half2float(k_row[2]),__half2float(k_row[3]),
+                                __half2float(k_row[12]),__half2float(k_row[13]),__half2float(k_row[14]),__half2float(k_row[15])
+                            );
+                        }
                     }
                     /**
                      * for next 8*16 K matrix, corresponding to next mma.m16n8k16

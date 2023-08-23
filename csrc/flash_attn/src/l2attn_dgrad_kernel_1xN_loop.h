@@ -194,7 +194,8 @@ inline __device__ void compute_dq_dk_dv_1xN_one_iter(const Params &params, Prng 
     using Gmem_softmax_sum = typename Kernel_traits::Gmem_softmax_sum;
 
     // using Gemm1 = Gemm_Q_K<Kernel_traits, Kernel_traits::K_IN_REGS>;
-    using Gemm1 = Gemm_Q_K<Kernel_traits, /*K-in_regs=*/false, elem_type>;
+    // using Gemm1 = Gemm_Q_K<Kernel_traits, /*K-in_regs=*/false, elem_type>;
+    using Gemm1 = L2Dist_Q_K<Kernel_traits, elem_type>;
 
     using Softmax = fmha::Softmax<Cta_tile_p, Kernel_traits>;
 
@@ -344,7 +345,8 @@ inline __device__ void compute_dq_dk_dv_1xN_one_iter(const Params &params, Prng 
 
     if (!Is_first) { __syncthreads(); }
     // Commit the data for Q, dO, and V to shared memory.
-    gmem_q.commit(gemm_q_k.smem_q);
+    // gmem_q.commit(gemm_q_k.smem_q);  // TODO: to delete
+    gmem_q.commit_naive(gemm_q_k.smem_q);
     gmem_do.commit(smem_do);
     if (Is_first) {
         dot_do_o<Gmem_tile_do::ROWS, Gmem_tile_do::THREADS_PER_ROW, elem_type>(
@@ -371,13 +373,14 @@ inline __device__ void compute_dq_dk_dv_1xN_one_iter(const Params &params, Prng 
 
     // Commit the data for K to shared memory.
     if( !Kernel_traits::SHARE_SMEM_FOR_K_AND_V ) {
-        gmem_k.commit(gemm_q_k.smem_k);
+        // gmem_k.commit(gemm_q_k.smem_k);  // TODO: to delete
+        gmem_k.commit_naive(gemm_q_k.smem_k);
     }
 
     __syncthreads();
 
     // Load the fragments for Q.
-    gemm_q_k.load_q();
+    // gemm_q_k.load_q();  // TODO: to delete
 
     // Load the fragments for V. We keep the data in registers during the entire kernel.
     typename Smem_tile_v::Fragment frag_v[Kernel_traits::V_IN_REGS ? Mma_tile_p::MMAS_K : 2][Mma_tile_p::MMAS_N];
@@ -397,14 +400,16 @@ inline __device__ void compute_dq_dk_dv_1xN_one_iter(const Params &params, Prng 
         __syncthreads();
 
         // Commit the data to shared memory for V.
-        gmem_k.commit(gemm_q_k.smem_k);
+        // gmem_k.commit(gemm_q_k.smem_k);  // TODO: to delete
+        gmem_k.commit_naive(gemm_q_k.smem_k);
 
         // Make sure the data is in shared memory.
         __syncthreads();
     }
 
     // Load the fragments for K.
-    gemm_q_k.load_k();
+    // gemm_q_k.load_k();  // TODO: to delete
+
     // Load the fragments for K^T.
     // typename Smem_tile_kt::Fragment frag_kt[2][Mma_tile_dq::MMAS_N];
     // smem_kt.load(frag_kt[0], 0);
@@ -442,7 +447,8 @@ inline __device__ void compute_dq_dk_dv_1xN_one_iter(const Params &params, Prng 
         fmha::Clear_accumulator<typename fmha::Accumulator_type, Cta_tile_p::WARPS_K>::apply(acc_p);
 
         // Do this part of P^T = (Q * K^T)^T.
-        gemm_q_k(acc_p);
+        // gemm_q_k(acc_p);
+        gemm_q_k(acc_p, tidx, l);  // TODO: 验证结果是否正确
 
         // Load the mask for that iteration.
         mask.load(begin + l);
@@ -599,6 +605,43 @@ inline __device__ void compute_dq_dk_dv_1xN_one_iter(const Params &params, Prng 
         fmha::Fragment_accumulator acc_dq[Mma_tile_dq::MMAS_M][Mma_tile_dq::MMAS_N];
         fmha::Clear_accumulator<typename fmha::Accumulator_type, Cta_tile_dq::WARPS_K>::apply(acc_dq);
 
+        if (blockIdx.x==0 && blockIdx.y==0 && blockIdx.z==0 && loop_step_idx==0 && l==0) {
+            // int row = tidx / 8;
+            // int col = tidx % 8;
+            // half *temp_q = (half *)gemm_q_k.smem_q.smem_ptr_ + row * 64 + col * 8;
+            // printf("idx= %d smem_q[%d][%d]={%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f}\n", tidx, row, col*8,
+            //         __half2float(temp_q[0]), __half2float(temp_q[1]),
+            //         __half2float(temp_q[2]), __half2float(temp_q[3]),
+            //         __half2float(temp_q[4]), __half2float(temp_q[5]),
+            //         __half2float(temp_q[6]), __half2float(temp_q[7]));
+            static_assert(Kernel_traits::THREADS >= Cta_tile_p::N, "");
+            int threads_per_row = Kernel_traits::THREADS / Cta_tile_p::N;
+            int elts_per_thread = Cta_tile_p::K / threads_per_row;
+            int row = tidx / threads_per_row;
+            int col = tidx % threads_per_row;
+            half *temp_k = (half *)gemm_q_k.smem_k.smem_ptr_ + row * Cta_tile_p::K + col * elts_per_thread;  // each thread print two rows elts.
+            printf("idx= %d smem_k[%d][%d]={%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,...,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f}\n", tidx, row, col,
+                    __half2float(temp_k[0]), __half2float(temp_k[1]),
+                    __half2float(temp_k[2]), __half2float(temp_k[3]),
+                    __half2float(temp_k[4]), __half2float(temp_k[5]),
+                    __half2float(temp_k[6]), __half2float(temp_k[7]),
+                    __half2float(temp_k[24]), __half2float(temp_k[25]),
+                    __half2float(temp_k[26]), __half2float(temp_k[27]),
+                    __half2float(temp_k[28]), __half2float(temp_k[29]),
+                    __half2float(temp_k[30]), __half2float(temp_k[31]));
+            temp_k = (half *)smem_kt.smem_ptr_ + row * Cta_tile_p::K + col * elts_per_thread;  // each thread print two rows elts.
+            printf("idx= %d smem_t[%d][%d]={%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,...,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f}\n", tidx, row, col,
+                    __half2float(temp_k[0]), __half2float(temp_k[1]),
+                    __half2float(temp_k[2]), __half2float(temp_k[3]),
+                    __half2float(temp_k[4]), __half2float(temp_k[5]),
+                    __half2float(temp_k[6]), __half2float(temp_k[7]),
+                    __half2float(temp_k[24]), __half2float(temp_k[25]),
+                    __half2float(temp_k[26]), __half2float(temp_k[27]),
+                    __half2float(temp_k[28]), __half2float(temp_k[29]),
+                    __half2float(temp_k[30]), __half2float(temp_k[31]));
+
+        }
+
         // Do this part of dQ = dS * K
         #pragma unroll
         for( int ki = 1; ki < Mma_tile_dq::MMAS_K; ++ki ) {
@@ -672,7 +715,8 @@ inline __device__ void compute_dq_dk_dv_1xN_one_iter(const Params &params, Prng 
         // __syncthreads();
         // Commit the values for Q and dO into shared memory.
         if (l + 1 < steps) {
-            gmem_q.commit(gemm_q_k.smem_q);
+            // gmem_q.commit(gemm_q_k.smem_q);  TODO: to delete
+            gmem_q.commit_naive(gemm_q_k.smem_q);
         }
 
         uint4 dq_out[Gmem_tile_dq::STGS_PER_LOOP];
@@ -695,7 +739,7 @@ inline __device__ void compute_dq_dk_dv_1xN_one_iter(const Params &params, Prng 
         typename Smem_tile_st::Fragment frag_dpt[Mma_tile_dkv::MMAS_K][Mma_tile_dkv::MMAS_M];
         smem_dp.load(frag_dpt);
 
-        gemm_q_k.reload_k();
+        // gemm_q_k.reload_k();  // TODO: to delete
 
         typename Smem_tile_qt::Fragment frag_qt[2][Mma_tile_dkv::MMAS_N];
         static_assert(Smem_tile_qt::Fragment::NUM_REGS == 4);
@@ -767,7 +811,7 @@ inline __device__ void compute_dq_dk_dv_1xN_one_iter(const Params &params, Prng 
         // Commit the values for Q and dO into shared memory.
         if (l + 1 < steps) {
             gemm_q_k.smem_q.move_to_next_read_buffer();
-            gemm_q_k.reload_q();
+            // gemm_q_k.reload_q();  // TODO: to delete
             smem_qt.move_to_next_read_buffer();
             // smem_qt.load(frag_qt[0], 0);
             smem_do.move_to_next_read_buffer();
