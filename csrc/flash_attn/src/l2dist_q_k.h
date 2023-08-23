@@ -109,6 +109,7 @@ struct L2Dist_Q_K {
         half *warp_row_base_q = smem_q_ptr_;
         half *warp_row_base_k = smem_k_ptr_ + warp_id * ELTS_PER_WARP_ROW_K/*1024*/;
 
+        // TODO: solve bank conflicts
         #pragma unroll
         for( int ki = 0; ki < Mma_tile_p::MMAS_K; ++ki ) {
             #pragma unroll
@@ -194,6 +195,7 @@ struct L2Dist_Q_K {
 private:
     __device__ inline void cal_dist_pow_sum(float *d, const half *a, const half *b, int k){
         for (int i = 0; i < k; ++i) {
+            // TODO: use cvt instruct to speed up
             *d += __half2float((a[i] - b[i])) * __half2float((a[i] - b[i]));
         }
     }

@@ -1240,15 +1240,15 @@ struct Smem_tile_mma {
     using Mma_tile = fmha::Hmma_tile<Cta_tile>;
     using Fragment = fmha::Fragment_a<fmha::Col>;
 
-    enum { COLS = Cta_tile::N };
+    enum { COLS = Cta_tile::N };  // 128
     enum { BYTES_PER_ELT = 2 };
     enum { BYTES_PER_STS = 4 };
     enum { BYTES_PER_ROW = COLS * BYTES_PER_ELT };  // TODO
     enum { BYTES_PER_TILE = Cta_tile::M * BYTES_PER_ROW };
 
-    enum { WARPS_M = Cta_tile::WARPS_M };
-    enum { WARPS_N = Cta_tile::WARPS_N };
-    enum { WARPS_K = Cta_tile::WARPS_K };
+    enum { WARPS_M = Cta_tile::WARPS_M };  // 1
+    enum { WARPS_N = Cta_tile::WARPS_N };  // 8
+    enum { WARPS_K = Cta_tile::WARPS_K };  // 1
 
     static_assert(WARPS_K == 1);
     inline __device__ Smem_tile_mma(char *smem, int tidx) {

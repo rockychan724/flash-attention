@@ -7,6 +7,7 @@
 #include <fmha/kernel_traits.h>
 #include <fmha/gemm.h>
 #include "gemm_q_k.h"
+#include "l2dist_q_k.h"
 
 namespace fmha {
 
@@ -387,7 +388,7 @@ inline __device__ void compute_dq_dk_dv_1xN_one_iter(const Params &params, Prng 
         }
     }
 
-    float dp_sum[Mma_tile_p::MMAS_M * 2];
+    float dp_sum[Mma_tile_p::MMAS_M * 2];  // [2]
     gmem_softmax_d.load(reinterpret_cast<uint32_t(&)[Mma_tile_p::MMAS_M * 2]>(dp_sum));
 
     // Commit the data for V to shared memory if it has not been done already.
@@ -489,10 +490,10 @@ inline __device__ void compute_dq_dk_dv_1xN_one_iter(const Params &params, Prng 
         Frag_p frag_p[Mma_tile_dq::MMAS_K][Mma_tile_dq::MMAS_M];
         static_assert(Mma_tile_dq::MMAS_M == Mma_tile_p::MMAS_M);
         static_assert(Mma_tile_dq::MMAS_K == Mma_tile_p::MMAS_N);
-        softmax.template pack<elem_type>(frag_p);
+        softmax.template pack<elem_type>(frag_p);  // P/P^droppped
 
         // Store s * dmask to smem for transpose
-        smem_s.store(frag_p);
+        smem_s.store(frag_p);  // P/P^droppe
 
         // Trigger the load for the next Q values.
         if (l + 1 < steps) {
@@ -506,7 +507,7 @@ inline __device__ void compute_dq_dk_dv_1xN_one_iter(const Params &params, Prng 
         //     __syncthreads();
         // }
 
-        fmha::Fragment_accumulator acc_dp[Mma_tile_p::MMAS_M][Mma_tile_p::MMAS_N];
+        fmha::Fragment_accumulator acc_dp[Mma_tile_p::MMAS_M][Mma_tile_p::MMAS_N];  // [1][1]
         #pragma unroll
         for (int mi = 0; mi < Mma_tile_p::MMAS_M; ++mi) {
             #pragma unroll
@@ -518,7 +519,7 @@ inline __device__ void compute_dq_dk_dv_1xN_one_iter(const Params &params, Prng 
             }
         }
 
-        // Do this part of dP^T = (dO * V^T)^T.
+        // Do this part of dP^T = (dO * V^T)^T. dP-D
         #pragma unroll
         for( int ki = 1; ki < Mma_tile_p::MMAS_K; ++ki ) {
             // Trigger the load from shared memory for the next series of dO values.
@@ -550,6 +551,7 @@ inline __device__ void compute_dq_dk_dv_1xN_one_iter(const Params &params, Prng 
         auto pointwise_mult = [](float p, float dp, float d) {
             return p * ((!Is_dropout) || p >= 0.f ? dp : d);
         };
+        // get dS
         #pragma unroll
         for (int mi = 0; mi < Mma_tile_p::MMAS_M; mi++) {
             #pragma unroll
@@ -580,7 +582,7 @@ inline __device__ void compute_dq_dk_dv_1xN_one_iter(const Params &params, Prng 
             }
         }
 
-        softmax.template pack<elem_type>(frag_p);
+        softmax.template pack<elem_type>(frag_p);  // dS
 
         if constexpr (has_attn_bias) {
             gmem_ds.template store<elem_type>(softmax.elt_);
@@ -588,7 +590,7 @@ inline __device__ void compute_dq_dk_dv_1xN_one_iter(const Params &params, Prng 
         }
 
         // Store dp to smem for transpose
-        smem_dp.store(frag_p);
+        smem_dp.store(frag_p);  // dS
 
         // gmem_s.store(frag_p, mask);
         // gmem_s.move();
@@ -597,7 +599,7 @@ inline __device__ void compute_dq_dk_dv_1xN_one_iter(const Params &params, Prng 
         fmha::Fragment_accumulator acc_dq[Mma_tile_dq::MMAS_M][Mma_tile_dq::MMAS_N];
         fmha::Clear_accumulator<typename fmha::Accumulator_type, Cta_tile_dq::WARPS_K>::apply(acc_dq);
 
-        // Do this part of O = P^T * V^T.
+        // Do this part of dQ = dS * K
         #pragma unroll
         for( int ki = 1; ki < Mma_tile_dq::MMAS_K; ++ki ) {
             // Trigger the load from shared memory for the next series of Q values.
@@ -619,7 +621,7 @@ inline __device__ void compute_dq_dk_dv_1xN_one_iter(const Params &params, Prng 
         // Need to syncthreads here, otherwise the smem_dq reads from the previous iteration
         // might happen after the smem_dq writes in this iteration.
         __syncthreads();
-        smem_dq.store(acc_dq, 0);
+        smem_dq.store(acc_dq, 0);  // dQ
 
         typename Smem_tile_dot::Fragment frag_dot[2][Mma_tile_dkv::MMAS_N];
         static_assert(Smem_tile_dot::Fragment::NUM_REGS == 4);
@@ -629,7 +631,7 @@ inline __device__ void compute_dq_dk_dv_1xN_one_iter(const Params &params, Prng 
         // Threads in a warp is communicating via shared memory (smem_s and smem_dp)
         __syncwarp();
         typename Smem_tile_st::Fragment frag_s[Mma_tile_dkv::MMAS_K][Mma_tile_dkv::MMAS_M];
-        smem_s.load(frag_s);
+        smem_s.load(frag_s);  // P^dropped
 
         if (Is_dropout) {
             #pragma unroll
@@ -641,6 +643,7 @@ inline __device__ void compute_dq_dk_dv_1xN_one_iter(const Params &params, Prng 
             }
         }
 
+        // dV = P^dropped * dO
         #pragma unroll
         for( int ki = 1; ki < Mma_tile_dkv::MMAS_K; ++ki ) {
             // Trigger the load from shared memory for the next series of Q values.
@@ -813,7 +816,6 @@ inline __device__ void compute_dq_dk_dv_1xN_one_iter(const Params &params, Prng 
     Gmem_tile_dv gmem_dv(params.dv_ptr, params.dv_row_stride_in_elts, params.dv_head_stride_in_elts,
                          params.d, binfo, tidx, false);
     if (!Is_first) {
-        gmem_dv.move(loop_step_idx);
     }
     gmem_dv.store(dv_out);
 
