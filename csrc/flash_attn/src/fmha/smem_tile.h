@@ -1253,9 +1253,15 @@ struct Smem_tile_mma {
     enum { WARPS_N = Cta_tile::WARPS_N };  // 8
     enum { WARPS_K = Cta_tile::WARPS_K };  // 1
 
+    enum { BYTES_PER_CTA_ROW = Mma_tile::M_PER_MMA_PER_CTA * BYTES_PER_ROW };
+    enum { BYTES_PER_CTA_COL = Mma_tile::N_PER_MMA_PER_CTA * BYTES_PER_ELT };
+    enum { BYTES_PER_WARP_ROW = Mma_tile::M_PER_MMA * BYTES_PER_ROW };  // 16*
+    enum { BYTES_PER_WARP_COL = Mma_tile::N_PER_MMA * BYTES_PER_ELT };  // 16*2=32
+    // enum { BYTES_PER_CTA = BYTES_PER_STS}
+
     static_assert(WARPS_K == 1);
-    inline __device__ Smem_tile_mma(char *smem, int tidx) {
-        uint32_t smem_ = __nvvm_get_smem_pointer(smem);
+    inline __device__ Smem_tile_mma(char *smem, int tidx): smem_ptr_(smem), tidx_(tidx) {
+        smem_ = __nvvm_get_smem_pointer(smem);
 
         int write_col, write_row;
         static_assert(WARPS_M == 1 && (WARPS_N == 4 || WARPS_N == 8) || (WARPS_M == 4 || WARPS_M == 8) || WARPS_N == 1);
@@ -1314,9 +1320,46 @@ struct Smem_tile_mma {
         this->store(regs);
     }
 
-    // uint32_t smem_;
+    template<typename Fragment, int M, int N>
+    inline __device__ void store_naive(const Fragment (&frag)[N][M]) {
+        static_assert(COLS == Cta_tile::N);
+        uint4 regs[M][N];
+
+        int warp = tidx_ / Cta_tile::THREADS_PER_WARP/*32*/;
+        int lane = tidx_ % Cta_tile::THREADS_PER_WARP/*32*/;
+        int warp_mi = warp / Cta_tile::WARPS_N;
+        int warp_ni = warp % Cta_tile::WARPS_N;
+
+        #pragma unroll
+        for( int mi = 0; mi < M; mi++ ) {
+            #pragma unroll
+            for( int ni = 0; ni < N; ni++ ) {
+                uint32_t smem_cta_base = smem_ + mi * BYTES_PER_CTA_ROW + ni * BYTES_PER_CTA_COL;
+                uint32_t smem_warp_base = smem_cta_base + warp_mi * BYTES_PER_WARP_ROW + warp_ni * BYTES_PER_WARP_COL;
+                /**
+                 * 0 <= ri < 4
+                 * ri=0: row = lane/4, col = lane%4
+                 * ri=1: row = lane/4 + 8, col = lane%4
+                 * ri=2: row = lane/4, col = 8 + lane%4
+                 * ri=3: row = lane/4 + 8, col = 8 + lane%4
+                */
+                #pragma once
+                for (int ri = 0; ri < 4; ++ri) {
+                    int row_in_warp = lane/4 + (ri&1)*8;
+                    int col_in_warp = lane%4 + (ri&2)*4;
+                    uint32_t reg_ptr = smem_warp_base + row_in_warp * BYTES_PER_ROW + col_in_warp * BYTES_PER_ELT;
+                    fmha::sts(reg_ptr, frag[ni][mi].reg(ri));
+                }
+            }
+        }
+    }
+
+    uint32_t smem_;
     // uint32_t write_offset_;
     uint32_t smem_write_;
+
+    void *smem_ptr_;
+    int tidx_;
 };
 
 template< typename Cta_tile, typename Base = Smem_tile_mma< Cta_tile>>
