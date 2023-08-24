@@ -675,50 +675,52 @@ inline __device__ void compute_dq_dk_dv_1xN_one_iter(const Params &params, Prng 
         fmha::Fragment_accumulator acc_dq[Mma_tile_dq::MMAS_M][Mma_tile_dq::MMAS_N];
         fmha::Clear_accumulator<typename fmha::Accumulator_type, Cta_tile_dq::WARPS_K>::apply(acc_dq);
 
+        // print dS
         if (blockIdx.x==0 && blockIdx.y==0 && blockIdx.z==0 && loop_step_idx==0 && l==0) {
-            // print dS
             static_assert(Kernel_traits::THREADS >= Cta_tile_p::M, "");
             int threads_per_row = Kernel_traits::THREADS / Cta_tile_p::M;
             int elts_per_thread = Cta_tile_p::N / threads_per_row;
             int row = tidx / threads_per_row;
             int col = tidx % threads_per_row;
-            half *temp_k = (half *)smem_dp.smem_ptr_ + row * Cta_tile_p::N + col * elts_per_thread;  // each thread print two rows elts.
+            half *temp = (half *)smem_dp.smem_ptr_ + row * Cta_tile_p::N + col * elts_per_thread;  // each thread print two rows elts.
             printf("tidx= %d dS[%d][%d]={%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f}\n", tidx, row, col,
-                    __half2float(temp_k[0]), __half2float(temp_k[1]),
-                    __half2float(temp_k[2]), __half2float(temp_k[3]),
-                    __half2float(temp_k[4]), __half2float(temp_k[5]),
-                    __half2float(temp_k[6]), __half2float(temp_k[7]),
-                    __half2float(temp_k[8]), __half2float(temp_k[9]),
-                    __half2float(temp_k[10]), __half2float(temp_k[11]),
-                    __half2float(temp_k[12]), __half2float(temp_k[13]),
-                    __half2float(temp_k[14]), __half2float(temp_k[15]));
-            
-            // print smem_k
-            // static_assert(Kernel_traits::THREADS >= Cta_tile_p::N, "");
-            // int threads_per_row = Kernel_traits::THREADS / Cta_tile_p::N;
-            // int elts_per_thread = Cta_tile_p::K / threads_per_row;
-            // int row = tidx / threads_per_row;
-            // int col = tidx % threads_per_row;
-            // half *temp_k = (half *)gemm_q_k.smem_k.smem_ptr_ + row * Cta_tile_p::K + col * elts_per_thread;  // each thread print two rows elts.
-            // printf("tidx= %d smem_k[%d][%d]={%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,...,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f}\n", tidx, row, col,
-            //         __half2float(temp_k[0]), __half2float(temp_k[1]),
-            //         __half2float(temp_k[2]), __half2float(temp_k[3]),
-            //         __half2float(temp_k[4]), __half2float(temp_k[5]),
-            //         __half2float(temp_k[6]), __half2float(temp_k[7]),
-            //         __half2float(temp_k[24]), __half2float(temp_k[25]),
-            //         __half2float(temp_k[26]), __half2float(temp_k[27]),
-            //         __half2float(temp_k[28]), __half2float(temp_k[29]),
-            //         __half2float(temp_k[30]), __half2float(temp_k[31]));
-            // temp_k = (half *)smem_kt.smem_ptr_ + row * Cta_tile_p::K + col * elts_per_thread;  // each thread print two rows elts.
-            // printf("tidx= %d smem_t[%d][%d]={%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,...,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f}\n", tidx, row, col,
-            //         __half2float(temp_k[0]), __half2float(temp_k[1]),
-            //         __half2float(temp_k[2]), __half2float(temp_k[3]),
-            //         __half2float(temp_k[4]), __half2float(temp_k[5]),
-            //         __half2float(temp_k[6]), __half2float(temp_k[7]),
-            //         __half2float(temp_k[24]), __half2float(temp_k[25]),
-            //         __half2float(temp_k[26]), __half2float(temp_k[27]),
-            //         __half2float(temp_k[28]), __half2float(temp_k[29]),
-            //         __half2float(temp_k[30]), __half2float(temp_k[31]));
+                    __half2float(temp[0]), __half2float(temp[1]),
+                    __half2float(temp[2]), __half2float(temp[3]),
+                    __half2float(temp[4]), __half2float(temp[5]),
+                    __half2float(temp[6]), __half2float(temp[7]),
+                    __half2float(temp[8]), __half2float(temp[9]),
+                    __half2float(temp[10]), __half2float(temp[11]),
+                    __half2float(temp[12]), __half2float(temp[13]),
+                    __half2float(temp[14]), __half2float(temp[15]));
+        }
+
+        // print smem_k
+        if (blockIdx.x==0 && blockIdx.y==0 && blockIdx.z==0 && loop_step_idx==0 && l==0) {
+            static_assert(Kernel_traits::THREADS >= Cta_tile_p::N, "");
+            int threads_per_row = Kernel_traits::THREADS / Cta_tile_p::N;
+            int elts_per_thread = Cta_tile_p::K / threads_per_row;
+            int row = tidx / threads_per_row;
+            int col = tidx % threads_per_row;
+            half *temp = (half *)gemm_q_k.smem_k.smem_ptr_ + row * Cta_tile_p::K + col * elts_per_thread;  // each thread print two rows elts.
+            printf("tidx= %d smem_k[%d][%d]={%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,...,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f}\n", tidx, row, col,
+                    __half2float(temp[0]), __half2float(temp[1]),
+                    __half2float(temp[2]), __half2float(temp[3]),
+                    __half2float(temp[4]), __half2float(temp[5]),
+                    __half2float(temp[6]), __half2float(temp[7]),
+                    __half2float(temp[56]), __half2float(temp[57]),
+                    __half2float(temp[58]), __half2float(temp[59]),
+                    __half2float(temp[60]), __half2float(temp[61]),
+                    __half2float(temp[62]), __half2float(temp[63]));
+            temp = (half *)smem_kt.smem_ptr_ + row * Cta_tile_p::K + col * elts_per_thread;  // each thread print two rows elts.
+            printf("tidx= %d smem_kt[%d][%d]={%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,...,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f}\n", tidx, row, col,
+                    __half2float(temp[0]), __half2float(temp[1]),
+                    __half2float(temp[2]), __half2float(temp[3]),
+                    __half2float(temp[4]), __half2float(temp[5]),
+                    __half2float(temp[6]), __half2float(temp[7]),
+                    __half2float(temp[56]), __half2float(temp[57]),
+                    __half2float(temp[58]), __half2float(temp[59]),
+                    __half2float(temp[60]), __half2float(temp[61]),
+                    __half2float(temp[62]), __half2float(temp[63]));
         }
 
         // Do this part of dQ = dS * K
