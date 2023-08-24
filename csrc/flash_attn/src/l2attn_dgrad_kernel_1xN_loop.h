@@ -671,10 +671,6 @@ inline __device__ void compute_dq_dk_dv_1xN_one_iter(const Params &params, Prng 
         // gmem_s.store(frag_p, mask);
         // gmem_s.move();
 
-        // Declare the accumulators for the 2nd gemm.
-        fmha::Fragment_accumulator acc_dq[Mma_tile_dq::MMAS_M][Mma_tile_dq::MMAS_N];
-        fmha::Clear_accumulator<typename fmha::Accumulator_type, Cta_tile_dq::WARPS_K>::apply(acc_dq);
-
         // print dS
         if (blockIdx.x==0 && blockIdx.y==0 && blockIdx.z==0 && loop_step_idx==0 && l==0) {
             static_assert(Kernel_traits::THREADS >= Cta_tile_p::M, "");
@@ -721,6 +717,22 @@ inline __device__ void compute_dq_dk_dv_1xN_one_iter(const Params &params, Prng 
                     __half2float(temp[58]), __half2float(temp[59]),
                     __half2float(temp[60]), __half2float(temp[61]),
                     __half2float(temp[62]), __half2float(temp[63]));
+        }
+
+        // Declare the accumulators for the 2nd gemm.
+        fmha::Fragment_accumulator acc_dq[Mma_tile_dq::MMAS_M][Mma_tile_dq::MMAS_N];
+        fmha::Clear_accumulator<typename fmha::Accumulator_type, Cta_tile_dq::WARPS_K>::apply(acc_dq);
+
+        if (blockIdx.x==0 && blockIdx.y==0 && blockIdx.z==0 && tidx==0 && loop_step_idx==0 && l==0) {
+            printf("Mma_tile_p {MMAS:M,N,K}={%d,%d,%d}, Mma_tile_dq {MMAS:M,N,K}={%d,%d,%d}\n",
+                Mma_tile_p::MMAS_M, Mma_tile_p::MMAS_N, Mma_tile_p::MMAS_K,
+                Mma_tile_dq::MMAS_M, Mma_tile_dq::MMAS_N, Mma_tile_dq::MMAS_K
+            );
+            printf("frag_p[%d][%d], frag_kt[%d][%d], acc_dq[%d][%d]\n", 
+                Mma_tile_dq::MMAS_K,Mma_tile_dq::MMAS_M,
+                2,Mma_tile_dq::MMAS_N,
+                Mma_tile_dq::MMAS_M,Mma_tile_dq::MMAS_N
+            );
         }
 
         // Do this part of dQ = dS * K
@@ -819,10 +831,6 @@ inline __device__ void compute_dq_dk_dv_1xN_one_iter(const Params &params, Prng 
 
         typename Smem_tile_st::Fragment frag_dpt[Mma_tile_dkv::MMAS_K][Mma_tile_dkv::MMAS_M];
         smem_dp.load(frag_dpt);
-
-        if (blockIdx.x==0 && blockIdx.y==0 && blockIdx.z==0 && tidx==0 && loop_step_idx==0 && l==0) {
-            printf("frag_p[%d][%d], frag_dpt[%d][%d]\n", Mma_tile_dq::MMAS_K,Mma_tile_dq::MMAS_M,Mma_tile_dkv::MMAS_K,Mma_tile_dkv::MMAS_M);
-        }
 
         // gemm_q_k.reload_k();  // TODO: to delete
 
