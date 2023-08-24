@@ -1337,18 +1337,20 @@ struct Smem_tile_mma {
                 uint32_t smem_cta_base = smem_ + mi * BYTES_PER_CTA_ROW + ni * BYTES_PER_CTA_COL;
                 uint32_t smem_warp_base = smem_cta_base + warp_mi * BYTES_PER_WARP_ROW + warp_ni * BYTES_PER_WARP_COL;
                 /**
+                 * ref: https://docs.nvidia.com/cuda/parallel-thread-execution/index.html#matrix-fragments-for-mma-m16n8k16-with-floating-point-type
                  * 0 <= ri < 4
-                 * ri=0: row = lane/4, col = lane%4
-                 * ri=1: row = lane/4 + 8, col = lane%4
-                 * ri=2: row = lane/4, col = 8 + lane%4
-                 * ri=3: row = lane/4 + 8, col = 8 + lane%4
+                 * ri=0: row = lane/4, col = lane%4*2
+                 * ri=1: row = lane/4 + 8, col = lane%4*2
+                 * ri=2: row = lane/4, col = lane%4*2 + 8
+                 * ri=3: row = lane/4 + 8, col = lane%4*2 + 8
                 */
                 #pragma once
                 for (int ri = 0; ri < 4; ++ri) {
                     int row_in_warp = lane/4 + (ri&1)*8;
-                    int col_in_warp = lane%4 + (ri&2)*4;
+                    int col_in_warp = lane%4*2 + (ri&2)*4;
                     uint32_t reg_ptr = smem_warp_base + row_in_warp * BYTES_PER_ROW + col_in_warp * BYTES_PER_ELT;
                     fmha::sts(reg_ptr, frag[ni][mi].reg(ri));
+                    // *((uint32_t *)reg_ptr) = frag[ni][mi].reg(ri);
                 }
             }
         }
@@ -1358,7 +1360,7 @@ struct Smem_tile_mma {
     // uint32_t write_offset_;
     uint32_t smem_write_;
 
-    void *smem_ptr_;
+    char *smem_ptr_;
     int tidx_;
 };
 

@@ -456,6 +456,19 @@ inline __device__ void compute_dq_dk_dv_1xN_one_iter(const Params &params, Prng 
         // Convert from the accumulator type to FP32 for Softmax.
         softmax.unpack_noscale(acc_p);
 
+        if (blockIdx.x==0 && blockIdx.y==0 && blockIdx.z==0 && tidx==0 && loop_step_idx==0 && l==0) {
+            #pragma unroll
+            for( int mi = 0; mi < Mma_tile_p::MMAS_M; ++mi ) {
+                #pragma unroll
+                for( int ni = 0; ni < Mma_tile_p::MMAS_N; ++ni ) {
+                    printf("after l2attn: tidx= %d mi= %d ni= %d softmax.elt_={%f,%f,%f,%f,%f,%f,%f,%f}\n", tidx, mi, ni,
+                        softmax.elt_[2 * mi + 0][4 * ni + 0], softmax.elt_[2 * mi + 0][4 * ni + 1], softmax.elt_[2 * mi + 0][4 * ni + 2], softmax.elt_[2 * mi + 0][4 * ni + 3],
+                        softmax.elt_[2 * mi + 1][4 * ni + 0], softmax.elt_[2 * mi + 1][4 * ni + 1], softmax.elt_[2 * mi + 1][4 * ni + 2], softmax.elt_[2 * mi + 1][4 * ni + 3]
+                    );
+                }
+            }
+        }
+
         if constexpr (has_attn_mask) {
             using Frag_mask = fmha::Fragment_c<fmha::Row, elem_type>;
             Frag_mask frag_mask[Mma_tile_p::MMAS_M][Mma_tile_p::MMAS_N];
@@ -478,6 +491,19 @@ inline __device__ void compute_dq_dk_dv_1xN_one_iter(const Params &params, Prng 
 
         // Apply the mask.
         softmax.apply_mask(mask);
+        
+        if (blockIdx.x==0 && blockIdx.y==0 && blockIdx.z==0 && tidx==0 && loop_step_idx==0 && l==0) {
+            #pragma unroll
+            for( int mi = 0; mi < Mma_tile_p::MMAS_M; ++mi ) {
+                #pragma unroll
+                for( int ni = 0; ni < Mma_tile_p::MMAS_N; ++ni ) {
+                    printf("after masked: tidx= %d mi= %d ni= %d softmax.elt_={%f,%f,%f,%f,%f,%f,%f,%f}\n", tidx, mi, ni,
+                        softmax.elt_[2 * mi + 0][4 * ni + 0], softmax.elt_[2 * mi + 0][4 * ni + 1], softmax.elt_[2 * mi + 0][4 * ni + 2], softmax.elt_[2 * mi + 0][4 * ni + 3],
+                        softmax.elt_[2 * mi + 1][4 * ni + 0], softmax.elt_[2 * mi + 1][4 * ni + 1], softmax.elt_[2 * mi + 1][4 * ni + 2], softmax.elt_[2 * mi + 1][4 * ni + 3]
+                    );
+                }
+            }
+        }
         // Scale by log-sum-exp of the softmax
         // softmax.apply_exp(p_lse);
         softmax.template scale_apply_exp</*scale_max=*/false>(p_lse, params.scale_bmm1f);
@@ -498,18 +524,20 @@ inline __device__ void compute_dq_dk_dv_1xN_one_iter(const Params &params, Prng 
         static_assert(Mma_tile_dq::MMAS_K == Mma_tile_p::MMAS_N);
         softmax.template pack<elem_type>(frag_p);  // P/P^droppped
 
-        if (false && blockIdx.x==0 && blockIdx.y==0 && blockIdx.z==0 && loop_step_idx==0 && l==0) {
+        if (blockIdx.x==0 && blockIdx.y==0 && blockIdx.z==0 && tidx==0 && loop_step_idx==0 && l==0) {
             #pragma unroll
             for( int mi = 0; mi < Mma_tile_p::MMAS_M; ++mi ) {
                 #pragma unroll
                 for( int ni = 0; ni < Mma_tile_p::MMAS_N; ++ni ) {
-                    printf("*** tidx= %d mi= %d ni= %d softmax.elt_={%f,%f,%f,%f,%f,%f,%f,%f}\n", tidx, mi, ni,
+                    printf("after exp_and_pack: tidx= %d mi= %d ni= %d softmax.elt_={%f,%f,%f,%f,%f,%f,%f,%f}, p_lse={%f,%f}, scale_bmm1f=%f\n", tidx, mi, ni,
                         softmax.elt_[2 * mi + 0][4 * ni + 0], softmax.elt_[2 * mi + 0][4 * ni + 1], softmax.elt_[2 * mi + 0][4 * ni + 2], softmax.elt_[2 * mi + 0][4 * ni + 3],
-                        softmax.elt_[2 * mi + 1][4 * ni + 0], softmax.elt_[2 * mi + 1][4 * ni + 1], softmax.elt_[2 * mi + 1][4 * ni + 2], softmax.elt_[2 * mi + 1][4 * ni + 3]
+                        softmax.elt_[2 * mi + 1][4 * ni + 0], softmax.elt_[2 * mi + 1][4 * ni + 1], softmax.elt_[2 * mi + 1][4 * ni + 2], softmax.elt_[2 * mi + 1][4 * ni + 3],
+                        p_lse[0], p_lse[1], params.scale_bmm1f
                     );
                 }
             }
         }
+        __syncthreads();
 
         // Store s * dmask to smem for transpose
         smem_s.store(frag_p);  // P/P^droppe
@@ -571,18 +599,28 @@ inline __device__ void compute_dq_dk_dv_1xN_one_iter(const Params &params, Prng 
             return p * ((!Is_dropout) || p >= 0.f ? dp : d);
         };
         // get dS
+        int warp = tidx / Cta_tile_p::THREADS_PER_WARP;
+        int lane = tidx % Cta_tile_p::THREADS_PER_WARP;
         #pragma unroll
         for (int mi = 0; mi < Mma_tile_p::MMAS_M; mi++) {
             #pragma unroll
             for (int ni = 0; ni < Mma_tile_p::MMAS_N; ni++) {
-                softmax.elt_[2 * mi + 0][4 * ni + 0] = pointwise_mult(softmax.elt_[2 * mi + 0][4 * ni + 0], acc_dp[mi][ni].elt(0), dp_sum[2 * mi + 0]);
-                softmax.elt_[2 * mi + 0][4 * ni + 1] = pointwise_mult(softmax.elt_[2 * mi + 0][4 * ni + 1], acc_dp[mi][ni].elt(1), dp_sum[2 * mi + 0]);
-                softmax.elt_[2 * mi + 0][4 * ni + 2] = pointwise_mult(softmax.elt_[2 * mi + 0][4 * ni + 2], acc_dp[mi][ni].elt(4), dp_sum[2 * mi + 0]);
-                softmax.elt_[2 * mi + 0][4 * ni + 3] = pointwise_mult(softmax.elt_[2 * mi + 0][4 * ni + 3], acc_dp[mi][ni].elt(5), dp_sum[2 * mi + 0]);
-                softmax.elt_[2 * mi + 1][4 * ni + 0] = pointwise_mult(softmax.elt_[2 * mi + 1][4 * ni + 0], acc_dp[mi][ni].elt(2), dp_sum[2 * mi + 1]);
-                softmax.elt_[2 * mi + 1][4 * ni + 1] = pointwise_mult(softmax.elt_[2 * mi + 1][4 * ni + 1], acc_dp[mi][ni].elt(3), dp_sum[2 * mi + 1]);
-                softmax.elt_[2 * mi + 1][4 * ni + 2] = pointwise_mult(softmax.elt_[2 * mi + 1][4 * ni + 2], acc_dp[mi][ni].elt(6), dp_sum[2 * mi + 1]);
-                softmax.elt_[2 * mi + 1][4 * ni + 3] = pointwise_mult(softmax.elt_[2 * mi + 1][4 * ni + 3], acc_dp[mi][ni].elt(7), dp_sum[2 * mi + 1]);
+                // softmax.elt_[2 * mi + 0][4 * ni + 0] = pointwise_mult(softmax.elt_[2 * mi + 0][4 * ni + 0], acc_dp[mi][ni].elt(0), dp_sum[2 * mi + 0]);
+                // softmax.elt_[2 * mi + 0][4 * ni + 1] = pointwise_mult(softmax.elt_[2 * mi + 0][4 * ni + 1], acc_dp[mi][ni].elt(1), dp_sum[2 * mi + 0]);
+                // softmax.elt_[2 * mi + 0][4 * ni + 2] = pointwise_mult(softmax.elt_[2 * mi + 0][4 * ni + 2], acc_dp[mi][ni].elt(4), dp_sum[2 * mi + 0]);
+                // softmax.elt_[2 * mi + 0][4 * ni + 3] = pointwise_mult(softmax.elt_[2 * mi + 0][4 * ni + 3], acc_dp[mi][ni].elt(5), dp_sum[2 * mi + 0]);
+                // softmax.elt_[2 * mi + 1][4 * ni + 0] = pointwise_mult(softmax.elt_[2 * mi + 1][4 * ni + 0], acc_dp[mi][ni].elt(2), dp_sum[2 * mi + 1]);
+                // softmax.elt_[2 * mi + 1][4 * ni + 1] = pointwise_mult(softmax.elt_[2 * mi + 1][4 * ni + 1], acc_dp[mi][ni].elt(3), dp_sum[2 * mi + 1]);
+                // softmax.elt_[2 * mi + 1][4 * ni + 2] = pointwise_mult(softmax.elt_[2 * mi + 1][4 * ni + 2], acc_dp[mi][ni].elt(6), dp_sum[2 * mi + 1]);
+                // softmax.elt_[2 * mi + 1][4 * ni + 3] = pointwise_mult(softmax.elt_[2 * mi + 1][4 * ni + 3], acc_dp[mi][ni].elt(7), dp_sum[2 * mi + 1]);
+                softmax.elt_[2 * mi + 0][4 * ni + 0] = warp * 1000.f + lane * 10.0f + 0;
+                softmax.elt_[2 * mi + 0][4 * ni + 1] = warp * 1000.f + lane * 10.0f + 1;
+                softmax.elt_[2 * mi + 0][4 * ni + 2] = warp * 1000.f + lane * 10.0f + 4;
+                softmax.elt_[2 * mi + 0][4 * ni + 3] = warp * 1000.f + lane * 10.0f + 5;
+                softmax.elt_[2 * mi + 1][4 * ni + 0] = warp * 1000.f + lane * 10.0f + 2;
+                softmax.elt_[2 * mi + 1][4 * ni + 1] = warp * 1000.f + lane * 10.0f + 3;
+                softmax.elt_[2 * mi + 1][4 * ni + 2] = warp * 1000.f + lane * 10.0f + 6;
+                softmax.elt_[2 * mi + 1][4 * ni + 3] = warp * 1000.f + lane * 10.0f + 7;
             }
         }
 
@@ -602,6 +640,23 @@ inline __device__ void compute_dq_dk_dv_1xN_one_iter(const Params &params, Prng 
         }
 
         softmax.template pack<elem_type>(frag_p);  // dS
+        
+        if (blockIdx.x==0 && blockIdx.y==0 && blockIdx.z==0 && tidx==0 && loop_step_idx==0 && l==0) {
+            #pragma unroll
+            for( int mi = 0; mi < Mma_tile_p::MMAS_M; ++mi ) {
+                #pragma unroll
+                for( int ni = 0; ni < Mma_tile_p::MMAS_N; ++ni ) {
+                    half *reg = (half *)(&frag_p[ni][mi].regs_[0]);
+                    printf("after assign: tidx= %d mi= %d ni= %d softmax.elt_={%f,%f,%f,%f,%f,%f,%f,%f}, frag_p[ni][mi]={%f,%f,%f,%f,%f,%f,%f,%f}\n", tidx, mi, ni,
+                        softmax.elt_[2 * mi + 0][4 * ni + 0], softmax.elt_[2 * mi + 0][4 * ni + 1], softmax.elt_[2 * mi + 0][4 * ni + 2], softmax.elt_[2 * mi + 0][4 * ni + 3],
+                        softmax.elt_[2 * mi + 1][4 * ni + 0], softmax.elt_[2 * mi + 1][4 * ni + 1], softmax.elt_[2 * mi + 1][4 * ni + 2], softmax.elt_[2 * mi + 1][4 * ni + 3],
+                        __half2float(reg[0]), __half2float(reg[1]), __half2float(reg[2]), __half2float(reg[3]),
+                        __half2float(reg[4]), __half2float(reg[5]), __half2float(reg[6]), __half2float(reg[7])
+                    );
+                }
+            }
+        }
+        __syncthreads();
 
         if constexpr (has_attn_bias) {
             gmem_ds.template store<elem_type>(softmax.elt_);
@@ -620,51 +675,50 @@ inline __device__ void compute_dq_dk_dv_1xN_one_iter(const Params &params, Prng 
         fmha::Fragment_accumulator acc_dq[Mma_tile_dq::MMAS_M][Mma_tile_dq::MMAS_N];
         fmha::Clear_accumulator<typename fmha::Accumulator_type, Cta_tile_dq::WARPS_K>::apply(acc_dq);
 
-        if (false && blockIdx.x==0 && blockIdx.y==0 && blockIdx.z==0 && tidx==0 && loop_step_idx==0 && l==0) {
-            // int row = tidx / 8;
-            // int col = tidx % 8;
-            // half *temp_q = (half *)gemm_q_k.smem_q.smem_ptr_ + row * 64 + col * 8;
-            // printf("idx= %d smem_q[%d][%d]={%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f}\n", tidx, row, col*8,
-            //         __half2float(temp_q[0]), __half2float(temp_q[1]),
-            //         __half2float(temp_q[2]), __half2float(temp_q[3]),
-            //         __half2float(temp_q[4]), __half2float(temp_q[5]),
-            //         __half2float(temp_q[6]), __half2float(temp_q[7]));
-            static_assert(Kernel_traits::THREADS >= Cta_tile_p::N, "");
-            int threads_per_row = Kernel_traits::THREADS / Cta_tile_p::N;
-            int elts_per_thread = Cta_tile_p::K / threads_per_row;
+        if (blockIdx.x==0 && blockIdx.y==0 && blockIdx.z==0 && loop_step_idx==0 && l==0) {
+            // print dS
+            static_assert(Kernel_traits::THREADS >= Cta_tile_p::M, "");
+            int threads_per_row = Kernel_traits::THREADS / Cta_tile_p::M;
+            int elts_per_thread = Cta_tile_p::N / threads_per_row;
             int row = tidx / threads_per_row;
             int col = tidx % threads_per_row;
-            half *temp_k = (half *)gemm_q_k.smem_k.smem_ptr_ + row * Cta_tile_p::K + col * elts_per_thread;  // each thread print two rows elts.
-            printf("tidx= %d smem_k[%d][%d]={%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,...,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f}\n", tidx, row, col,
+            half *temp_k = (half *)smem_dp.smem_ptr_ + row * Cta_tile_p::N + col * elts_per_thread;  // each thread print two rows elts.
+            printf("tidx= %d dS[%d][%d]={%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f}\n", tidx, row, col,
                     __half2float(temp_k[0]), __half2float(temp_k[1]),
                     __half2float(temp_k[2]), __half2float(temp_k[3]),
                     __half2float(temp_k[4]), __half2float(temp_k[5]),
                     __half2float(temp_k[6]), __half2float(temp_k[7]),
-                    __half2float(temp_k[24]), __half2float(temp_k[25]),
-                    __half2float(temp_k[26]), __half2float(temp_k[27]),
-                    __half2float(temp_k[28]), __half2float(temp_k[29]),
-                    __half2float(temp_k[30]), __half2float(temp_k[31]));
-            temp_k = (half *)smem_kt.smem_ptr_ + row * Cta_tile_p::K + col * elts_per_thread;  // each thread print two rows elts.
-            printf("tidx= %d smem_t[%d][%d]={%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,...,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f}\n", tidx, row, col,
-                    __half2float(temp_k[0]), __half2float(temp_k[1]),
-                    __half2float(temp_k[2]), __half2float(temp_k[3]),
-                    __half2float(temp_k[4]), __half2float(temp_k[5]),
-                    __half2float(temp_k[6]), __half2float(temp_k[7]),
-                    __half2float(temp_k[24]), __half2float(temp_k[25]),
-                    __half2float(temp_k[26]), __half2float(temp_k[27]),
-                    __half2float(temp_k[28]), __half2float(temp_k[29]),
-                    __half2float(temp_k[30]), __half2float(temp_k[31]));
-            for (int ki = 0; ki < Mma_tile_dq::MMAS_K; ++ki) {
-                for (int mi = 0; mi < Mma_tile_dq::MMAS_M; ++mi) {
-                    printf("*** tidx= %d frag_p[%d][%d]={%f,%f,%f,%f,%f,%f,%f,%f} \n",
-                        tidx, ki, mi,
-                        __half2float(frag_p[ki][mi].elt(0)), __half2float(frag_p[ki][mi].elt(1)),
-                        __half2float(frag_p[ki][mi].elt(2)), __half2float(frag_p[ki][mi].elt(3)),
-                        __half2float(frag_p[ki][mi].elt(4)), __half2float(frag_p[ki][mi].elt(5)),
-                        __half2float(frag_p[ki][mi].elt(6)), __half2float(frag_p[ki][mi].elt(7))
-                    );
-                }
-            }
+                    __half2float(temp_k[8]), __half2float(temp_k[9]),
+                    __half2float(temp_k[10]), __half2float(temp_k[11]),
+                    __half2float(temp_k[12]), __half2float(temp_k[13]),
+                    __half2float(temp_k[14]), __half2float(temp_k[15]));
+            
+            // print smem_k
+            // static_assert(Kernel_traits::THREADS >= Cta_tile_p::N, "");
+            // int threads_per_row = Kernel_traits::THREADS / Cta_tile_p::N;
+            // int elts_per_thread = Cta_tile_p::K / threads_per_row;
+            // int row = tidx / threads_per_row;
+            // int col = tidx % threads_per_row;
+            // half *temp_k = (half *)gemm_q_k.smem_k.smem_ptr_ + row * Cta_tile_p::K + col * elts_per_thread;  // each thread print two rows elts.
+            // printf("tidx= %d smem_k[%d][%d]={%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,...,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f}\n", tidx, row, col,
+            //         __half2float(temp_k[0]), __half2float(temp_k[1]),
+            //         __half2float(temp_k[2]), __half2float(temp_k[3]),
+            //         __half2float(temp_k[4]), __half2float(temp_k[5]),
+            //         __half2float(temp_k[6]), __half2float(temp_k[7]),
+            //         __half2float(temp_k[24]), __half2float(temp_k[25]),
+            //         __half2float(temp_k[26]), __half2float(temp_k[27]),
+            //         __half2float(temp_k[28]), __half2float(temp_k[29]),
+            //         __half2float(temp_k[30]), __half2float(temp_k[31]));
+            // temp_k = (half *)smem_kt.smem_ptr_ + row * Cta_tile_p::K + col * elts_per_thread;  // each thread print two rows elts.
+            // printf("tidx= %d smem_t[%d][%d]={%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,...,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f}\n", tidx, row, col,
+            //         __half2float(temp_k[0]), __half2float(temp_k[1]),
+            //         __half2float(temp_k[2]), __half2float(temp_k[3]),
+            //         __half2float(temp_k[4]), __half2float(temp_k[5]),
+            //         __half2float(temp_k[6]), __half2float(temp_k[7]),
+            //         __half2float(temp_k[24]), __half2float(temp_k[25]),
+            //         __half2float(temp_k[26]), __half2float(temp_k[27]),
+            //         __half2float(temp_k[28]), __half2float(temp_k[29]),
+            //         __half2float(temp_k[30]), __half2float(temp_k[31]));
         }
 
         // Do this part of dQ = dS * K
@@ -763,6 +817,10 @@ inline __device__ void compute_dq_dk_dv_1xN_one_iter(const Params &params, Prng 
 
         typename Smem_tile_st::Fragment frag_dpt[Mma_tile_dkv::MMAS_K][Mma_tile_dkv::MMAS_M];
         smem_dp.load(frag_dpt);
+
+        if (blockIdx.x==0 && blockIdx.y==0 && blockIdx.z==0 && tidx==0 && loop_step_idx==0 && l==0) {
+            printf("frag_p[%d][%d], frag_dpt[%d][%d]\n", Mma_tile_dq::MMAS_K,Mma_tile_dq::MMAS_M,Mma_tile_dkv::MMAS_K,Mma_tile_dkv::MMAS_M);
+        }
 
         // gemm_q_k.reload_k();  // TODO: to delete
 
