@@ -613,14 +613,24 @@ inline __device__ void compute_dq_dk_dv_1xN_one_iter(const Params &params, Prng 
                 // softmax.elt_[2 * mi + 1][4 * ni + 1] = pointwise_mult(softmax.elt_[2 * mi + 1][4 * ni + 1], acc_dp[mi][ni].elt(3), dp_sum[2 * mi + 1]);
                 // softmax.elt_[2 * mi + 1][4 * ni + 2] = pointwise_mult(softmax.elt_[2 * mi + 1][4 * ni + 2], acc_dp[mi][ni].elt(6), dp_sum[2 * mi + 1]);
                 // softmax.elt_[2 * mi + 1][4 * ni + 3] = pointwise_mult(softmax.elt_[2 * mi + 1][4 * ni + 3], acc_dp[mi][ni].elt(7), dp_sum[2 * mi + 1]);
-                softmax.elt_[2 * mi + 0][4 * ni + 0] = warp * 1000.f + lane * 10.0f + 0;
-                softmax.elt_[2 * mi + 0][4 * ni + 1] = warp * 1000.f + lane * 10.0f + 1;
-                softmax.elt_[2 * mi + 0][4 * ni + 2] = warp * 1000.f + lane * 10.0f + 4;
-                softmax.elt_[2 * mi + 0][4 * ni + 3] = warp * 1000.f + lane * 10.0f + 5;
-                softmax.elt_[2 * mi + 1][4 * ni + 0] = warp * 1000.f + lane * 10.0f + 2;
-                softmax.elt_[2 * mi + 1][4 * ni + 1] = warp * 1000.f + lane * 10.0f + 3;
-                softmax.elt_[2 * mi + 1][4 * ni + 2] = warp * 1000.f + lane * 10.0f + 6;
-                softmax.elt_[2 * mi + 1][4 * ni + 3] = warp * 1000.f + lane * 10.0f + 7;
+                
+                // softmax.elt_[2 * mi + 0][4 * ni + 0] = warp * 1000.f + lane * 10.0f + 0;
+                // softmax.elt_[2 * mi + 0][4 * ni + 1] = warp * 1000.f + lane * 10.0f + 1;
+                // softmax.elt_[2 * mi + 0][4 * ni + 2] = warp * 1000.f + lane * 10.0f + 4;
+                // softmax.elt_[2 * mi + 0][4 * ni + 3] = warp * 1000.f + lane * 10.0f + 5;
+                // softmax.elt_[2 * mi + 1][4 * ni + 0] = warp * 1000.f + lane * 10.0f + 2;
+                // softmax.elt_[2 * mi + 1][4 * ni + 1] = warp * 1000.f + lane * 10.0f + 3;
+                // softmax.elt_[2 * mi + 1][4 * ni + 2] = warp * 1000.f + lane * 10.0f + 6;
+                // softmax.elt_[2 * mi + 1][4 * ni + 3] = warp * 1000.f + lane * 10.0f + 7;
+                
+                softmax.elt_[2 * mi + 0][4 * ni + 0] = lane;
+                softmax.elt_[2 * mi + 0][4 * ni + 1] = lane;
+                softmax.elt_[2 * mi + 0][4 * ni + 2] = lane;
+                softmax.elt_[2 * mi + 0][4 * ni + 3] = lane;
+                softmax.elt_[2 * mi + 1][4 * ni + 0] = lane;
+                softmax.elt_[2 * mi + 1][4 * ni + 1] = lane;
+                softmax.elt_[2 * mi + 1][4 * ni + 2] = lane;
+                softmax.elt_[2 * mi + 1][4 * ni + 3] = lane;
             }
         }
 
@@ -708,15 +718,15 @@ inline __device__ void compute_dq_dk_dv_1xN_one_iter(const Params &params, Prng 
                     __half2float(temp[60]), __half2float(temp[61]),
                     __half2float(temp[62]), __half2float(temp[63]));
             temp = (half *)smem_kt.smem_ptr_ + row * Cta_tile_p::K + col * elts_per_thread;  // each thread print two rows elts.
-            printf("tidx= %d smem_kt[%d][%d]={%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,...,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f}\n", tidx, row, col,
-                    __half2float(temp[0]), __half2float(temp[1]),
-                    __half2float(temp[2]), __half2float(temp[3]),
-                    __half2float(temp[4]), __half2float(temp[5]),
-                    __half2float(temp[6]), __half2float(temp[7]),
-                    __half2float(temp[56]), __half2float(temp[57]),
-                    __half2float(temp[58]), __half2float(temp[59]),
-                    __half2float(temp[60]), __half2float(temp[61]),
-                    __half2float(temp[62]), __half2float(temp[63]));
+            // printf("tidx= %d smem_kt[%d][%d]={%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,...,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f}\n", tidx, row, col,
+            //         __half2float(temp[0]), __half2float(temp[1]),
+            //         __half2float(temp[2]), __half2float(temp[3]),
+            //         __half2float(temp[4]), __half2float(temp[5]),
+            //         __half2float(temp[6]), __half2float(temp[7]),
+            //         __half2float(temp[56]), __half2float(temp[57]),
+            //         __half2float(temp[58]), __half2float(temp[59]),
+            //         __half2float(temp[60]), __half2float(temp[61]),
+            //         __half2float(temp[62]), __half2float(temp[63]));
         }
 
         // Declare the accumulators for the 2nd gemm.
@@ -749,6 +759,17 @@ inline __device__ void compute_dq_dk_dv_1xN_one_iter(const Params &params, Prng 
             int ki = Mma_tile_dq::MMAS_K;
             fmha::gemm_cl<elem_type>(acc_dq, frag_p[ki - 1], frag_kt[(ki - 1) & 1]);
             // fmha::gemm_cl<elem_type>(acc_dq, frag_p[ki - 1], frag_kt[(ki - 1)]);
+        }
+
+        if (blockIdx.x==0 && blockIdx.y==0 && blockIdx.z==0 && loop_step_idx==0 && l==0) {
+            for (int mi = 0; mi < Mma_tile_dq::MMAS_M; ++mi) {
+                for (int ni = 0; ni < Mma_tile_dq::MMAS_N; ++ni) {
+                    printf("*** tidx= %d acc_dq[%d][%d]={%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f}\n", tidx,mi,ni,
+                        acc_dq[0][0].elt(0),acc_dq[0][0].elt(1),acc_dq[0][0].elt(2),acc_dq[0][0].elt(3),
+                        acc_dq[0][0].elt(4),acc_dq[0][0].elt(5),acc_dq[0][0].elt(6),acc_dq[0][0].elt(7)
+                    );
+                }
+            }
         }
 
         static_assert(Gmem_tile_dq::LOOPS == 1);
