@@ -122,7 +122,7 @@ struct Smem_tile_without_skews {
 
     // Ctor.
     inline __device__ Smem_tile_without_skews(void *smem, int tidx)
-        : smem_(__nvvm_get_smem_pointer(smem)), smem_ptr_(smem), tidx_(tidx) {
+        : smem_(__nvvm_get_smem_pointer(smem)), smem_ptr_((char *)smem), tidx_(tidx) {
 
         // The row written by a thread. See doc/mma_smem_layout.xlsx.
         int smem_write_row = tidx / THREADS_PER_ROW;
@@ -329,7 +329,7 @@ struct Smem_tile_without_skews {
     const int tidx_;
 
     // debug pointer
-    void *smem_ptr_;
+    char *smem_ptr_;
 };
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////

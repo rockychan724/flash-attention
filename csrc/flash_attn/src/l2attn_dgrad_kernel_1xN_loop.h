@@ -8,6 +8,7 @@
 #include <fmha/gemm.h>
 #include "gemm_q_k.h"
 #include "l2dist_q_k.h"
+#include "l2dist_dq_dk.h"
 
 namespace fmha {
 
@@ -195,7 +196,8 @@ inline __device__ void compute_dq_dk_dv_1xN_one_iter(const Params &params, Prng 
 
     // using Gemm1 = Gemm_Q_K<Kernel_traits, Kernel_traits::K_IN_REGS>;
     // using Gemm1 = Gemm_Q_K<Kernel_traits, /*K-in_regs=*/false, elem_type>;
-    using Gemm1 = L2Dist_Q_K<Kernel_traits, elem_type>;
+    using L2Dist = L2Dist_Q_K<Kernel_traits, elem_type>;
+    using L2DistGrad = L2Dist_dQ_dK<Kernel_traits, elem_type>;
 
     using Softmax = fmha::Softmax<Cta_tile_p, Kernel_traits>;
 
@@ -220,7 +222,7 @@ inline __device__ void compute_dq_dk_dv_1xN_one_iter(const Params &params, Prng 
     // if( binfo.stop_early() ) return;
     if( binfo.stop_early(loop_step_idx * Cta_tile_p::N) ) return;
 
-    Gemm1 gemm_q_k(&smem_[Smem_tile_do::BYTES_PER_TILE], tidx);
+    L2Dist gemm_q_k(&smem_[Smem_tile_do::BYTES_PER_TILE], tidx);
     // Allocate the global memory tile loader for Q.
     Gmem_tile_q gmem_q(params.q_ptr, params.q_row_stride_in_elts, params.q_head_stride_in_elts,
                        params.d, binfo, tidx, true);
@@ -254,12 +256,12 @@ inline __device__ void compute_dq_dk_dv_1xN_one_iter(const Params &params, Prng 
     Gmem_tile_v gmem_v(params.v_ptr, params.v_row_stride_in_elts, params.v_head_stride_in_elts,
                        params.d, binfo, tidx, false);
     // The base pointer of smem_v;
-    char *smem_v_ = &smem_[Smem_tile_do::BYTES_PER_TILE + Gemm1::SMEM_OFFSET_V];
+    char *smem_v_ = &smem_[Smem_tile_do::BYTES_PER_TILE + L2Dist::SMEM_OFFSET_V];
 
     // Allocate the shared memory tile loader for V. We use the same as K so be careful!!!
     Smem_tile_v smem_v(smem_v_, tidx);
     // Allocate the shared memory tile loader for K^T. We use the same as K so be careful!!!
-    Smem_tile_kt smem_kt(&smem_[Smem_tile_do::BYTES_PER_TILE + Gemm1::Smem_tile_q::BYTES_PER_TILE], tidx);
+    Smem_tile_kt smem_kt(&smem_[Smem_tile_do::BYTES_PER_TILE + L2Dist::Smem_tile_q::BYTES_PER_TILE], tidx);
 
     // Allocate the global memory tile loader for dO.
     Gmem_tile_do gmem_do(params.do_ptr, params.o_row_stride_in_elts, params.o_head_stride_in_elts,
@@ -271,16 +273,16 @@ inline __device__ void compute_dq_dk_dv_1xN_one_iter(const Params &params, Prng 
     // TODO: assert that this points to the same memory as gemm_q_k.smem_q
     Smem_tile_qt smem_qt(&smem_[Smem_tile_do::BYTES_PER_TILE], tidx);
 
-    Smem_tile_st smem_s(&smem_[Smem_tile_do::BYTES_PER_TILE + Gemm1::SMEM_OFFSET_O + Smem_tile_dq::BYTES_PER_TILE], tidx);
-    Smem_tile_st smem_dp(&smem_[Smem_tile_do::BYTES_PER_TILE + Gemm1::SMEM_OFFSET_O + Smem_tile_dq::BYTES_PER_TILE + Smem_tile_st::BYTES_PER_TILE], tidx);
-    Smem_tile_st smem_s_temp(&smem_[Smem_tile_do::BYTES_PER_TILE + Gemm1::SMEM_OFFSET_O + Smem_tile_dq::BYTES_PER_TILE + Smem_tile_st::BYTES_PER_TILE * 2], tidx);
+    Smem_tile_st smem_s(&smem_[Smem_tile_do::BYTES_PER_TILE + L2Dist::SMEM_OFFSET_O + Smem_tile_dq::BYTES_PER_TILE], tidx);
+    Smem_tile_st smem_dp(&smem_[Smem_tile_do::BYTES_PER_TILE + L2Dist::SMEM_OFFSET_O + Smem_tile_dq::BYTES_PER_TILE + Smem_tile_st::BYTES_PER_TILE], tidx);
+    Smem_tile_st smem_s_temp(&smem_[Smem_tile_do::BYTES_PER_TILE + L2Dist::SMEM_OFFSET_O + Smem_tile_dq::BYTES_PER_TILE + Smem_tile_st::BYTES_PER_TILE * 2], tidx);
 
     // Allocate the global memory tile loader for O.
     Gmem_tile_o gmem_o(params.o_ptr, params.o_row_stride_in_elts, params.o_head_stride_in_elts,
                        params.d, binfo, tidx, true);
 
     // Allocate the shared memory tile loader for O. We use the same as K so be careful!!!
-    Smem_tile_dq smem_dq(&smem_[Smem_tile_do::BYTES_PER_TILE + Gemm1::SMEM_OFFSET_O], tidx);
+    Smem_tile_dq smem_dq(&smem_[Smem_tile_do::BYTES_PER_TILE + L2Dist::SMEM_OFFSET_O], tidx);
 
     Gmem_softmax_sum gmem_softmax_lse(params.softmax_lse_ptr, params, tidx);
     Gmem_softmax_sum gmem_softmax_d(params.dsoftmax_sum, params, tidx);
@@ -429,6 +431,8 @@ inline __device__ void compute_dq_dk_dv_1xN_one_iter(const Params &params, Prng 
     fmha::Clear_accumulator<fmha::Accumulator_type, Cta_tile_dkv::WARPS_K>::apply(acc_dv);
     fmha::Fragment_accumulator acc_dk[Mma_tile_dkv::MMAS_M][Mma_tile_dkv::MMAS_N];
     fmha::Clear_accumulator<fmha::Accumulator_type, Cta_tile_dkv::WARPS_K>::apply(acc_dk);
+
+    L2DistGrad l2dist_dq_dk(gemm_q_k.smem_q.smem_ptr_, gemm_q_k.smem_k.smem_ptr_, smem_s_temp.smem_ptr_, smem_dp.smem_ptr_, tidx);
 
     int warp = tidx / Cta_tile_p::THREADS_PER_WARP;
     int lane = tidx % Cta_tile_p::THREADS_PER_WARP;
@@ -777,58 +781,59 @@ inline __device__ void compute_dq_dk_dv_1xN_one_iter(const Params &params, Prng 
         //     );
         // }
 
-        // Do this part of dQ = dS * K
-        #pragma unroll
-        for( int ki = 1; ki < Mma_tile_dq::MMAS_K; ++ki ) {
-            // Trigger the load from shared memory for the next series of Q values.
-            smem_kt.load(frag_kt[ki & 1], ki);
-            // Do the math for the values already in registers.
-            fmha::gemm_cl<elem_type>(acc_dq, frag_p[ki - 1], frag_kt[(ki - 1) & 1]);
-            // fmha::gemm_cl<elem_type>(acc_dq, frag_p[ki - 1], frag_kt[(ki - 1)]);
+        // // Do this part of dQ = dS * K
+        // #pragma unroll
+        // for( int ki = 1; ki < Mma_tile_dq::MMAS_K; ++ki ) {
+        //     // Trigger the load from shared memory for the next series of Q values.
+        //     smem_kt.load(frag_kt[ki & 1], ki);
+        //     // Do the math for the values already in registers.
+        //     fmha::gemm_cl<elem_type>(acc_dq, frag_p[ki - 1], frag_kt[(ki - 1) & 1]);
+        //     // fmha::gemm_cl<elem_type>(acc_dq, frag_p[ki - 1], frag_kt[(ki - 1)]);
+        //     if (blockIdx.x==0 && blockIdx.y==0 && blockIdx.z==0 && loop_step_idx==0 && l==0) {
+        //         for (int mi = 0; mi < Mma_tile_dq::MMAS_M; ++mi) {
+        //             for (int ni = 0; ni < Mma_tile_dq::MMAS_N; ++ni) {
+        //                 half* temp_p = (half *)(&frag_p[ki-1][mi].regs_[0]);
+        //                 half* temp_kt = (half *)(&frag_kt[ki-1][ni].regs_[0]);
+        //                 printf("*** tidx= %d ki= %d acc_dq[%d][%d]={%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f}, "\
+        //                        "frag_p[%d][%d]={%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f}, "\
+        //                        "frag_kt[%d][%d]={%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f}\n", tidx,ki-1,mi,ni,
+        //                     acc_dq[mi][ni].elt(0),acc_dq[mi][ni].elt(1),acc_dq[mi][ni].elt(2),acc_dq[mi][ni].elt(3),
+        //                     acc_dq[mi][ni].elt(4),acc_dq[mi][ni].elt(5),acc_dq[mi][ni].elt(6),acc_dq[mi][ni].elt(7),ki-1,mi,
+        //                     __half2float(temp_p[0]),__half2float(temp_p[1]),__half2float(temp_p[2]),__half2float(temp_p[3]),
+        //                     __half2float(temp_p[4]),__half2float(temp_p[5]),__half2float(temp_p[6]),__half2float(temp_p[7]),ki-1,ni,
+        //                     __half2float(temp_kt[0]),__half2float(temp_kt[1]),__half2float(temp_kt[2]),__half2float(temp_kt[3]),
+        //                     __half2float(temp_kt[4]),__half2float(temp_kt[5]),__half2float(temp_kt[6]),__half2float(temp_kt[7])
+        //                 );
+        //             }
+        //         }
+        //     }
+        // }
+        // // Do the final stage of math.
+        // {
+        //     int ki = Mma_tile_dq::MMAS_K;
+        //     fmha::gemm_cl<elem_type>(acc_dq, frag_p[ki - 1], frag_kt[(ki - 1) & 1]);
+        //     // fmha::gemm_cl<elem_type>(acc_dq, frag_p[ki - 1], frag_kt[(ki - 1)]);
+        //     if (blockIdx.x==0 && blockIdx.y==0 && blockIdx.z==0 && loop_step_idx==0 && l==0) {
+        //         for (int mi = 0; mi < Mma_tile_dq::MMAS_M; ++mi) {
+        //             for (int ni = 0; ni < Mma_tile_dq::MMAS_N; ++ni) {
+        //                 half* temp_p = (half *)(&frag_p[ki-1][mi].regs_[0]);
+        //                 half* temp_kt = (half *)(&frag_kt[ki-1][ni].regs_[0]);
+        //                 printf("*** tidx= %d ki= %d acc_dq[%d][%d]={%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f}, "\
+        //                        "frag_p[%d][%d]={%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f}, "\
+        //                        "frag_kt[%d][%d]={%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f}\n", tidx,ki-1,mi,ni,
+        //                     acc_dq[mi][ni].elt(0),acc_dq[mi][ni].elt(1),acc_dq[mi][ni].elt(2),acc_dq[mi][ni].elt(3),
+        //                     acc_dq[mi][ni].elt(4),acc_dq[mi][ni].elt(5),acc_dq[mi][ni].elt(6),acc_dq[mi][ni].elt(7),ki-1,mi,
+        //                     __half2float(temp_p[0]),__half2float(temp_p[1]),__half2float(temp_p[2]),__half2float(temp_p[3]),
+        //                     __half2float(temp_p[4]),__half2float(temp_p[5]),__half2float(temp_p[6]),__half2float(temp_p[7]),ki-1,ni,
+        //                     __half2float(temp_kt[0]),__half2float(temp_kt[1]),__half2float(temp_kt[2]),__half2float(temp_kt[3]),
+        //                     __half2float(temp_kt[4]),__half2float(temp_kt[5]),__half2float(temp_kt[6]),__half2float(temp_kt[7])
+        //                 );
+        //             }
+        //         }
+        //     }
+        // }
 
-            if (blockIdx.x==0 && blockIdx.y==0 && blockIdx.z==0 && loop_step_idx==0 && l==0) {
-                for (int mi = 0; mi < Mma_tile_dq::MMAS_M; ++mi) {
-                    for (int ni = 0; ni < Mma_tile_dq::MMAS_N; ++ni) {
-                        half* temp_p = (half *)(&frag_p[ki-1][mi].regs_[0]);
-                        half* temp_kt = (half *)(&frag_kt[ki-1][ni].regs_[0]);
-                        printf("*** tidx= %d ki= %d acc_dq[%d][%d]={%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f}, "\
-                               "frag_p[%d][%d]={%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f}, "\
-                               "frag_kt[%d][%d]={%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f}\n", tidx,ki-1,mi,ni,
-                            acc_dq[mi][ni].elt(0),acc_dq[mi][ni].elt(1),acc_dq[mi][ni].elt(2),acc_dq[mi][ni].elt(3),
-                            acc_dq[mi][ni].elt(4),acc_dq[mi][ni].elt(5),acc_dq[mi][ni].elt(6),acc_dq[mi][ni].elt(7),ki-1,mi,
-                            __half2float(temp_p[0]),__half2float(temp_p[1]),__half2float(temp_p[2]),__half2float(temp_p[3]),
-                            __half2float(temp_p[4]),__half2float(temp_p[5]),__half2float(temp_p[6]),__half2float(temp_p[7]),ki-1,ni,
-                            __half2float(temp_kt[0]),__half2float(temp_kt[1]),__half2float(temp_kt[2]),__half2float(temp_kt[3]),
-                            __half2float(temp_kt[4]),__half2float(temp_kt[5]),__half2float(temp_kt[6]),__half2float(temp_kt[7])
-                        );
-                    }
-                }
-            }
-        }
-        // Do the final stage of math.
-        {
-            int ki = Mma_tile_dq::MMAS_K;
-            fmha::gemm_cl<elem_type>(acc_dq, frag_p[ki - 1], frag_kt[(ki - 1) & 1]);
-            // fmha::gemm_cl<elem_type>(acc_dq, frag_p[ki - 1], frag_kt[(ki - 1)]);
-            if (blockIdx.x==0 && blockIdx.y==0 && blockIdx.z==0 && loop_step_idx==0 && l==0) {
-                for (int mi = 0; mi < Mma_tile_dq::MMAS_M; ++mi) {
-                    for (int ni = 0; ni < Mma_tile_dq::MMAS_N; ++ni) {
-                        half* temp_p = (half *)(&frag_p[ki-1][mi].regs_[0]);
-                        half* temp_kt = (half *)(&frag_kt[ki-1][ni].regs_[0]);
-                        printf("*** tidx= %d ki= %d acc_dq[%d][%d]={%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f}, "\
-                               "frag_p[%d][%d]={%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f}, "\
-                               "frag_kt[%d][%d]={%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f}\n", tidx,ki-1,mi,ni,
-                            acc_dq[mi][ni].elt(0),acc_dq[mi][ni].elt(1),acc_dq[mi][ni].elt(2),acc_dq[mi][ni].elt(3),
-                            acc_dq[mi][ni].elt(4),acc_dq[mi][ni].elt(5),acc_dq[mi][ni].elt(6),acc_dq[mi][ni].elt(7),ki-1,mi,
-                            __half2float(temp_p[0]),__half2float(temp_p[1]),__half2float(temp_p[2]),__half2float(temp_p[3]),
-                            __half2float(temp_p[4]),__half2float(temp_p[5]),__half2float(temp_p[6]),__half2float(temp_p[7]),ki-1,ni,
-                            __half2float(temp_kt[0]),__half2float(temp_kt[1]),__half2float(temp_kt[2]),__half2float(temp_kt[3]),
-                            __half2float(temp_kt[4]),__half2float(temp_kt[5]),__half2float(temp_kt[6]),__half2float(temp_kt[7])
-                        );
-                    }
-                }
-            }
-        }
+        l2dist_dq_dk.cal_dq(acc_dq, tidx, loop_step_idx, l);
 
         // if (blockIdx.x==0 && blockIdx.y==0 && blockIdx.z==0 && loop_step_idx==0 && l==0) {
         //     for (int mi = 0; mi < Mma_tile_dq::MMAS_M; ++mi) {
