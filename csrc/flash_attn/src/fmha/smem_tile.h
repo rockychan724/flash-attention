@@ -1323,7 +1323,6 @@ struct Smem_tile_mma {
     template<typename Fragment, int M, int N>
     inline __device__ void store_naive(const Fragment (&frag)[N][M]) {
         static_assert(COLS == Cta_tile::N);
-        uint4 regs[M][N];
 
         int warp = tidx_ / Cta_tile::THREADS_PER_WARP/*32*/;
         int lane = tidx_ % Cta_tile::THREADS_PER_WARP/*32*/;
@@ -1359,7 +1358,6 @@ struct Smem_tile_mma {
     template<typename elem_type=__half, typename Fragment, int M, int N>
     inline __device__ void store_S(const Fragment (&frag_S)[M][N]) {
         static_assert(COLS == Cta_tile::N);
-        uint4 regs[M][N];
 
         int warp = tidx_ / Cta_tile::THREADS_PER_WARP/*32*/;
         int lane = tidx_ % Cta_tile::THREADS_PER_WARP/*32*/;

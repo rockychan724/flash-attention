@@ -430,6 +430,9 @@ inline __device__ void compute_dq_dk_dv_1xN_one_iter(const Params &params, Prng 
     fmha::Fragment_accumulator acc_dk[Mma_tile_dkv::MMAS_M][Mma_tile_dkv::MMAS_N];
     fmha::Clear_accumulator<fmha::Accumulator_type, Cta_tile_dkv::WARPS_K>::apply(acc_dk);
 
+    int warp = tidx / Cta_tile_p::THREADS_PER_WARP;
+    int lane = tidx % Cta_tile_p::THREADS_PER_WARP;
+
     // Load over the entire sequence length.
     for (int l = 0; l < steps; l++) {
         if ((begin + l) * Cta_tile_p::M  >= binfo.actual_seqlen_q)
@@ -451,7 +454,15 @@ inline __device__ void compute_dq_dk_dv_1xN_one_iter(const Params &params, Prng 
         // gemm_q_k(acc_p);
         gemm_q_k(acc_p, tidx, l);  // TODO: 验证结果是否正确
 
-        smem_s_temp.store_S<elem_type>(acc_p);
+        for (int mi = 0; mi < Mma_tile_p::MMAS_M; ++mi) {
+            for (int ni = 0; ni < Mma_tile_p::MMAS_N; ++ni) {
+                for (int ri = 0; ri < 8; ++ri) {
+                    acc_p[mi][ni].elt(ri) = warp * 1000.f + lane * 10.0f + ri + 1;
+                }
+            }
+        }
+
+        smem_s_temp.template store_S<elem_type>(acc_p);
 
         // print S
         if (blockIdx.x==0 && blockIdx.y==0 && blockIdx.z==0 && loop_step_idx==0 && l==0) {
@@ -622,8 +633,6 @@ inline __device__ void compute_dq_dk_dv_1xN_one_iter(const Params &params, Prng 
             return p * ((!Is_dropout) || p >= 0.f ? dp : d);
         };
         // get dS
-        int warp = tidx / Cta_tile_p::THREADS_PER_WARP;
-        int lane = tidx % Cta_tile_p::THREADS_PER_WARP;
         #pragma unroll
         for (int mi = 0; mi < Mma_tile_p::MMAS_M; mi++) {
             #pragma unroll
