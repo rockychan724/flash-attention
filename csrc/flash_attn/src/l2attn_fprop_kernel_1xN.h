@@ -208,8 +208,8 @@ inline __device__ void device_1xN_(const Params &params, const int bidb, const i
 
     // Commit the data for K to shared memory.
     if( !Kernel_traits::SHARE_SMEM_FOR_K_AND_V ) {
-        // gmem_k.commit(gemm_q_k.smem_k);  // to delete
-        gmem_k.commit_naive(gemm_q_k.smem_k);
+        gmem_k.commit(gemm_q_k.smem_k);  // to delete
+        // gmem_k.commit_naive(gemm_q_k.smem_k);
     }
 
     __syncthreads();
@@ -230,8 +230,8 @@ inline __device__ void device_1xN_(const Params &params, const int bidb, const i
         __syncthreads();
 
         // Commit the data to shared memory for V.
-        // gmem_k.commit(gemm_q_k.smem_k);  // to delete
-        gmem_k.commit_naive(gemm_q_k.smem_k);
+        gmem_k.commit(gemm_q_k.smem_k);  // to delete
+        // gmem_k.commit_naive(gemm_q_k.smem_k);
 
         // Make sure the data is in shared memory.
         __syncthreads();
@@ -417,6 +417,24 @@ inline __device__ void device_1xN_(const Params &params, const int bidb, const i
             softmax.template apply_dropout_16bits<encode_dropout_in_sign_bit>(ph, params.p_dropout_in_uint16_t, philox_subsequence);
         }
 
+        // // debug
+        // int warp = tidx / Cta_tile_p::THREADS_PER_WARP;
+        // int lane = tidx % Cta_tile_p::THREADS_PER_WARP;
+        // #pragma unroll
+        // for (int mi = 0; mi < Mma_tile_p::MMAS_M; mi++) {
+        //     #pragma unroll
+        //     for (int ni = 0; ni < Mma_tile_p::MMAS_N; ni++) {       
+        //         softmax.elt_[2 * mi + 0][4 * ni + 0] = warp * 1000.f + lane * 10.0f + 0;
+        //         softmax.elt_[2 * mi + 0][4 * ni + 1] = warp * 1000.f + lane * 10.0f + 1;
+        //         softmax.elt_[2 * mi + 0][4 * ni + 2] = warp * 1000.f + lane * 10.0f + 4;
+        //         softmax.elt_[2 * mi + 0][4 * ni + 3] = warp * 1000.f + lane * 10.0f + 5;
+        //         softmax.elt_[2 * mi + 1][4 * ni + 0] = warp * 1000.f + lane * 10.0f + 2;
+        //         softmax.elt_[2 * mi + 1][4 * ni + 1] = warp * 1000.f + lane * 10.0f + 3;
+        //         softmax.elt_[2 * mi + 1][4 * ni + 2] = warp * 1000.f + lane * 10.0f + 6;
+        //         softmax.elt_[2 * mi + 1][4 * ni + 3] = warp * 1000.f + lane * 10.0f + 7;
+        //     }
+        // }
+
         using Frag_p = fmha::Fragment_a<fmha::Row>;
         Frag_p frag_p[Mma_tile_o::MMAS_K][Mma_tile_o::MMAS_M];
         static_assert(Mma_tile_o::MMAS_M == Mma_tile_p::MMAS_M);
@@ -455,6 +473,26 @@ inline __device__ void device_1xN_(const Params &params, const int bidb, const i
             //     float2 tmp_p = __half22float2(reinterpret_cast<__half2 &>(frag_p[ki]));
             //     float2 tmp_v = __half22float2(reinterpret_cast<__half2 &>(frag_v[ki]));
             //     printf("Per warp, threadIdx.x = %d, frag_p = %.6f, %.6f, frag_v = %.6f, %.6f, acc_o=%.6f\n", threadIdx.x, tmp_p.x, tmp_p.y, tmp_v.x, tmp_v.y, acc_o[0][0].elt(0));
+            // }
+
+            // // debug
+            // if (blockIdx.x==0 && blockIdx.y==0 && blockIdx.z==0 && loop_step_idx==0 && l==0) {
+            //     for (int mi = 0; mi < Mma_tile_o::MMAS_M; ++mi) {
+            //         for (int ni = 0; ni < Mma_tile_o::MMAS_N; ++ni) {
+            //             half* temp_p = (half *)(&frag_p[ki][mi].regs_[0]);
+            //             half* temp_v = (half *)(&frag_v[ki][ni].regs_[0]);
+            //             printf("*** tidx= %d ki= %d acc_o[%d][%d]={%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f}, "\
+            //                    "frag_p[%d][%d]={%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f}, "\
+            //                    "frag_v[%d][%d]={%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f}\n", tidx,ki,mi,ni,
+            //                 acc_o[mi][ni].elt(0),acc_o[mi][ni].elt(1),acc_o[mi][ni].elt(2),acc_o[mi][ni].elt(3),
+            //                 acc_o[mi][ni].elt(4),acc_o[mi][ni].elt(5),acc_o[mi][ni].elt(6),acc_o[mi][ni].elt(7),ki,mi,
+            //                 __half2float(temp_p[0]),__half2float(temp_p[1]),__half2float(temp_p[2]),__half2float(temp_p[3]),
+            //                 __half2float(temp_p[4]),__half2float(temp_p[5]),__half2float(temp_p[6]),__half2float(temp_p[7]),ki,ni,
+            //                 __half2float(temp_v[0]),__half2float(temp_v[1]),__half2float(temp_v[2]),__half2float(temp_v[3]),
+            //                 __half2float(temp_v[4]),__half2float(temp_v[5]),__half2float(temp_v[6]),__half2float(temp_v[7])
+            //             );
+            //         }
+            //     }
             // }
         }
 
