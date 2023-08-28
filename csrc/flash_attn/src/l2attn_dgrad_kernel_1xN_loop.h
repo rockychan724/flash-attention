@@ -273,6 +273,7 @@ inline __device__ void compute_dq_dk_dv_1xN_one_iter(const Params &params, Prng 
 
     Smem_tile_st smem_s(&smem_[Smem_tile_do::BYTES_PER_TILE + Gemm1::SMEM_OFFSET_O + Smem_tile_dq::BYTES_PER_TILE], tidx);
     Smem_tile_st smem_dp(&smem_[Smem_tile_do::BYTES_PER_TILE + Gemm1::SMEM_OFFSET_O + Smem_tile_dq::BYTES_PER_TILE + Smem_tile_st::BYTES_PER_TILE], tidx);
+    Smem_tile_st smem_s_temp(&smem_[Smem_tile_do::BYTES_PER_TILE + Gemm1::SMEM_OFFSET_O + Smem_tile_dq::BYTES_PER_TILE + Smem_tile_st::BYTES_PER_TILE * 2], tidx);
 
     // Allocate the global memory tile loader for O.
     Gmem_tile_o gmem_o(params.o_ptr, params.o_row_stride_in_elts, params.o_head_stride_in_elts,
@@ -449,6 +450,28 @@ inline __device__ void compute_dq_dk_dv_1xN_one_iter(const Params &params, Prng 
         // Do this part of P^T = (Q * K^T)^T.
         // gemm_q_k(acc_p);
         gemm_q_k(acc_p, tidx, l);  // TODO: 验证结果是否正确
+
+        smem_s_temp.store_S<elem_type>(acc_p);
+
+        // print S
+        if (blockIdx.x==0 && blockIdx.y==0 && blockIdx.z==0 && loop_step_idx==0 && l==0) {
+            static_assert(Kernel_traits::THREADS >= Cta_tile_p::M, "");
+            int threads_per_row = Kernel_traits::THREADS / Cta_tile_p::M;
+            int elts_per_thread = Cta_tile_p::N / threads_per_row;
+            int row = tidx / threads_per_row;
+            int col = tidx % threads_per_row;
+            half *temp = (half *)smem_s_temp.smem_ptr_ + row * Cta_tile_p::N + col * elts_per_thread;  // each thread print two rows elts.
+            printf("*** tidx= %d S[%d][%d]={%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f}\n", tidx, row, col,
+                    __half2float(temp[0]), __half2float(temp[1]),
+                    __half2float(temp[2]), __half2float(temp[3]),
+                    __half2float(temp[4]), __half2float(temp[5]),
+                    __half2float(temp[6]), __half2float(temp[7]),
+                    __half2float(temp[8]), __half2float(temp[9]),
+                    __half2float(temp[10]), __half2float(temp[11]),
+                    __half2float(temp[12]), __half2float(temp[13]),
+                    __half2float(temp[14]), __half2float(temp[15]));
+        }
+        __syncthreads();
 
         // Load the mask for that iteration.
         mask.load(begin + l);

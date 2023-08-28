@@ -1027,7 +1027,7 @@ struct Smem_tile_o {
     // The size of each STS.
     static constexpr int BYTES_PER_STS = 8;
     // The size of each row in shared memory.
-    static constexpr int BYTES_PER_ROW = Cta_tile::N * Cta_tile::WARPS_K * BYTES_PER_ELEMENT;
+    static constexpr int BYTES_PER_ROW = Cta_tile::N * Cta_tile::WARPS_K * BYTES_PER_ELEMENT;  // fwd:64*4*4 bwd:64*8*4
 
     // The size of each LDS.
     static constexpr int BYTES_PER_LDS = 16;
@@ -1038,16 +1038,16 @@ struct Smem_tile_o {
     // The number of "rows" to process per loop iteration (in the "epilogue").
     static constexpr int ROWS_PER_LOOP = ROWS <= 64 ? ROWS : (int)Mma_tile::M_PER_MMA_PER_CTA;
     // The number of outer loops.
-    static constexpr int LOOPS = ROWS / ROWS_PER_LOOP;
+    static constexpr int LOOPS = ROWS / ROWS_PER_LOOP;  // 1
     // Make sure it matches our expectations.
     static_assert(LOOPS == 1 || LOOPS == (int)Mma_tile::MMAS_M, "");
 
     // The number of rows loaded per LDS.
-    static constexpr int ROWS_PER_LDS = Cta_tile::THREADS_PER_CTA / THREADS_PER_ROW;
+    static constexpr int ROWS_PER_LDS = Cta_tile::THREADS_PER_CTA / THREADS_PER_ROW;  // fwd:8 bwd:16
     // Do we have to guard against partial writes/reads.
     static constexpr bool HAS_INCOMPLETE_LDS = ROWS_PER_LOOP % ROWS_PER_LDS != 0;
     // The total number of LDS per loop.
-    static constexpr int LDS_PER_LOOP = fmha::DivUpConstexpr(ROWS_PER_LOOP, ROWS_PER_LDS);
+    static constexpr int LDS_PER_LOOP = fmha::DivUpConstexpr(ROWS_PER_LOOP, ROWS_PER_LDS);  // fwd:2 bwd:1
 
     // The amount of shared memory.
     static constexpr int BYTES_PER_TILE = ROWS_PER_LOOP * BYTES_PER_ROW;
@@ -1350,6 +1350,45 @@ struct Smem_tile_mma {
                     int col_in_warp = lane%4*2 + (ri&2)*4;
                     uint32_t reg_ptr = smem_warp_base + row_in_warp * BYTES_PER_ROW + col_in_warp * BYTES_PER_ELT;
                     fmha::sts(reg_ptr, frag[ni][mi].reg(ri));
+                    // *((uint32_t *)reg_ptr) = frag[ni][mi].reg(ri);
+                }
+            }
+        }
+    }
+
+    template<typename elem_type=__half, typename Fragment, int M, int N>
+    inline __device__ void store_S(const Fragment (&frag_S)[M][N]) {
+        static_assert(COLS == Cta_tile::N);
+        uint4 regs[M][N];
+
+        int warp = tidx_ / Cta_tile::THREADS_PER_WARP/*32*/;
+        int lane = tidx_ % Cta_tile::THREADS_PER_WARP/*32*/;
+        int warp_mi = warp / Cta_tile::WARPS_N;
+        int warp_ni = warp % Cta_tile::WARPS_N;
+
+        #pragma unroll
+        for( int mi = 0; mi < M; mi++ ) {
+            #pragma unroll
+            for( int ni = 0; ni < N; ni++ ) {
+                uint32_t smem_cta_base = smem_ + mi * BYTES_PER_CTA_ROW + ni * BYTES_PER_CTA_COL;
+                uint32_t smem_warp_base = smem_cta_base + warp_mi * BYTES_PER_WARP_ROW + warp_ni * BYTES_PER_WARP_COL;
+                /**
+                 * ref: https://docs.nvidia.com/cuda/parallel-thread-execution/index.html#matrix-fragments-for-mma-m16n8k16-with-floating-point-type
+                 * 0 <= ri < 4
+                 * ri=0: row = lane/4, col = lane%4*2
+                 * ri=1: row = lane/4 + 8, col = lane%4*2
+                 * ri=2: row = lane/4, col = lane%4*2 + 8
+                 * ri=3: row = lane/4 + 8, col = lane%4*2 + 8
+                */
+                #pragma once
+                for (int ri = 0; ri < 4; ++ri) {
+                    int row_in_warp = lane/4 + (ri&1)*8;
+                    int col_in_warp = lane%4*2 + (ri&2)*4;
+                    uint32_t reg_ptr = smem_warp_base + row_in_warp * BYTES_PER_ROW + col_in_warp * BYTES_PER_ELT;
+                    float elt0 = frag_S[mi][ni].elt(2*ri);
+                    float elt1 = frag_S[mi][ni].elt(2*ri+1);
+                    uint32_t temp_reg = fmha::float2_pack<elem_type>(elt0, elt1);
+                    fmha::sts(reg_ptr, temp_reg);
                     // *((uint32_t *)reg_ptr) = frag[ni][mi].reg(ri);
                 }
             }
