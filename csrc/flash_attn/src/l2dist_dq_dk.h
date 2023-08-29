@@ -38,7 +38,8 @@ namespace fmha {
 
 template<typename Kernel_traits, typename elem_type_=__half>
 struct L2Dist_dQ_dK {
-    using elem_type = elem_type_;
+    // using elem_type = elem_type_;
+    using elem_type = __half;
     
     using Smem_tile_o = typename Kernel_traits::Smem_tile_o;
     using Smem_tile_q = typename Kernel_traits::Smem_tile_q;
@@ -77,16 +78,18 @@ struct L2Dist_dQ_dK {
         smem_S_ptr_ = (elem_type *)smem_S_ptr;
         smem_dS_ptr_ = (elem_type *)smem_dS_ptr;
 
-#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 800
-        if (std::is_same<elem_type, __nv_bfloat16>::value) {
-            to_float_func_ = [](const __nv_bfloat16& a) { return __bfloat162float(a); };
-        } else {
-            to_float_func_ = [](const __half& a) { return __half2float(a); };
-        }
-#else
+// #if defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 800
+//         if (std::is_same<elem_type, __nv_bfloat16>::value) {
+//             to_float_func_ = [](const __nv_bfloat16& a) { return __bfloat162float(a); };
+//         } else {
+//             to_float_func_ = [](const __half& a) { return __half2float(a); };
+//         }
+// #else
+//         assert((std::is_same<elem_type, __half>::value));
+//         to_float_func_ = [](const __half& a) { return __half2float(a); };
+// #endif
         assert((std::is_same<elem_type, __half>::value));
         to_float_func_ = [](const __half& a) { return __half2float(a); };
-#endif
     }
 
     template<typename Acc, int M, int N>
@@ -97,10 +100,10 @@ struct L2Dist_dQ_dK {
         // int warp_mi = warp / Cta_tile_dq::WARPS_N;  // warp_mi = 1
         // int warp_ni = warp % Cta_tile_dq::WARPS_N;
 
-        elem_type *warp_row_base_s = smem_S_ptr_;
-        elem_type *warp_row_base_ds = smem_dS_ptr_;
-        elem_type *warp_row_base_k = smem_k_ptr_ + warp * ELTS_PER_WARP_ROW_K/*1024*/;
-        elem_type *warp_row_base_q = smem_q_ptr_;
+        // elem_type *warp_row_base_s = smem_S_ptr_;
+        // elem_type *warp_row_base_ds = smem_dS_ptr_;
+        // elem_type *warp_row_base_k = smem_k_ptr_ + warp * ELTS_PER_WARP_ROW_K/*1024*/;
+        // elem_type *warp_row_base_q = smem_q_ptr_;
 
         #pragma unroll
         for( int ki = 0; ki < Mma_tile_dq::MMAS_K; ++ki ) {  // K=2
@@ -144,7 +147,23 @@ struct L2Dist_dQ_dK {
                         const elem_type *k_col = this_warp_k + col_in_warp;
                         const elem_type &q_it = *(this_warp_q + row_in_warp * ELTS_PER_ROW_Q/*64*/ + col_in_warp);
                         float *dQ = &acc_p[mi][ni].elt(ri);
-                        cal_dQ_it(dQ, s_row, ds_row, k_col, q_it);
+                        cal_dQ_it(dQ, s_row, ds_row, k_col, q_it, loop_step_idx, l);
+                        // if (blockIdx.x==0 && blockIdx.y==0 && blockIdx.z==0 && loop_step_idx==0 && l==0) {
+                        //     printf("*** tidx= %d warp= %d,lane= %d,ki= %d,i=%d,t=%d, acc_dq[%d][%d].elt(%d)=%.3f, "\
+                        //         "s_row[%d]={%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f}, "\
+                        //         "ds_row[%d]={%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f}, "\
+                        //         "k_col[%d]={%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f}\n",
+                        //         tidx,warp,lane,ki,row_in_warp,col_in_warp,mi,ni,ri,*dQ,row_in_warp,
+                        //         __half2float(s_row[0]),__half2float(s_row[1]),__half2float(s_row[2]),__half2float(s_row[3]),
+                        //         __half2float(s_row[12]),__half2float(s_row[13]),__half2float(s_row[14]),__half2float(s_row[15]),row_in_warp,
+                        //         __half2float(ds_row[0]),__half2float(ds_row[1]),__half2float(ds_row[2]),__half2float(ds_row[3]),
+                        //         __half2float(ds_row[12]),__half2float(ds_row[13]),__half2float(ds_row[14]),__half2float(ds_row[15]),col_in_warp,
+                        //         __half2float(k_col[0]),__half2float(k_col[1]),__half2float(k_col[2]),__half2float(k_col[3]),
+                        //         __half2float(k_col[12]),__half2float(k_col[13]),__half2float(k_col[14]),__half2float(k_col[15])
+                        //         // __half2float(k_col[0*ELTS_PER_ROW_K]),__half2float(k_col[1*ELTS_PER_ROW_K]),__half2float(k_col[2*ELTS_PER_ROW_K]),__half2float(k_col[3*ELTS_PER_ROW_K]),
+                        //         // __half2float(k_col[12*ELTS_PER_ROW_K]),__half2float(k_col[13*ELTS_PER_ROW_K]),__half2float(k_col[14*ELTS_PER_ROW_K]),__half2float(k_col[15*ELTS_PER_ROW_K])
+                        //     );
+                        // }
                     }
                 }
             }
@@ -156,7 +175,7 @@ struct L2Dist_dQ_dK {
 
 private:
     __device__ inline void cal_dQ_it(float *dQ_it, const elem_type *s_row, const elem_type *ds_row, 
-                                                        const elem_type *k_col, const elem_type &q_it) {
+                                                        const elem_type *k_col, const elem_type &q_it, int loop_step_idx, int l) {
         float q_it_f32 = to_float_func_(q_it);
         #pragma unroll
         for (int j = 0; j < Mma_tile_dq::K_PER_MMA/*16*/; ++j) {
@@ -165,6 +184,11 @@ private:
             float ds_ij = to_float_func_(ds_row[j]);
             float k_jt = to_float_func_(k_col[j * ELTS_PER_ROW_K]);
             *dQ_it += (k_jt - q_it_f32) * ds_ij / s_ij;  // TODO: assert(s_ij != 0)
+            // if (blockIdx.x==0 && blockIdx.y==0 && blockIdx.z==0 && loop_step_idx==0 && l==0) {
+            //     printf("*** tidx= %d j=%d, s_ij=%.3f, ds_ij=%.3f, k_ij=%.3f, dQ_it=%.3f\n",
+            //         threadIdx.x,j,s_ij,ds_ij,k_jt,*dQ_it
+            //     );
+            // }
         }
     }
 

@@ -1356,7 +1356,7 @@ struct Smem_tile_mma {
     }
 
     template<typename elem_type=__half, typename Fragment, int M, int N>
-    inline __device__ void store_S(const Fragment (&frag_S)[M][N]) {
+    inline __device__ void store_S(const Fragment (&frag_S)[M][N], int loop_step_idx, int l) {
         static_assert(COLS == Cta_tile::N);
 
         int warp = tidx_ / Cta_tile::THREADS_PER_WARP/*32*/;
@@ -1385,9 +1385,15 @@ struct Smem_tile_mma {
                     uint32_t reg_ptr = smem_warp_base + row_in_warp * BYTES_PER_ROW + col_in_warp * BYTES_PER_ELT;
                     float elt0 = frag_S[mi][ni].elt(2*ri);
                     float elt1 = frag_S[mi][ni].elt(2*ri+1);
-                    uint32_t temp_reg = fmha::float2_pack<elem_type>(elt0, elt1);
+                    uint32_t temp_reg = fmha::float2_pack<elem_type>(elt0, elt1);  // TODO: may reduce the accuracy.
                     fmha::sts(reg_ptr, temp_reg);
                     // *((uint32_t *)reg_ptr) = frag[ni][mi].reg(ri);
+                    // if (false && blockIdx.x==0 && blockIdx.y==0 && blockIdx.z==0 && loop_step_idx==0 && l==0) {
+                    //     half *temp = (half *)(&temp_reg);
+                    //     printf("*** tidx= %d mi= %d ni= %d ri= %d elt0,elt1={%.3f,%.3f}, temp_reg={%.3f,%.3f}\n", tidx_, mi, ni, ri, 
+                    //         elt0, elt1, __half2float(temp[0]), __half2float(temp[1]));
+                    //     assert(elt0==__half2float(temp[0]) && elt1==__half2float(temp[1]));
+                    // }
                 }
             }
         }
