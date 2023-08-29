@@ -208,8 +208,8 @@ inline __device__ void device_1xN_(const Params &params, const int bidb, const i
 
     // Commit the data for K to shared memory.
     if( !Kernel_traits::SHARE_SMEM_FOR_K_AND_V ) {
-        gmem_k.commit(gemm_q_k.smem_k);  // to delete
-        // gmem_k.commit_naive(gemm_q_k.smem_k);
+        // gmem_k.commit(gemm_q_k.smem_k);  // to delete
+        gmem_k.commit_naive(gemm_q_k.smem_k);
     }
 
     __syncthreads();
@@ -230,8 +230,8 @@ inline __device__ void device_1xN_(const Params &params, const int bidb, const i
         __syncthreads();
 
         // Commit the data to shared memory for V.
-        gmem_k.commit(gemm_q_k.smem_k);  // to delete
-        // gmem_k.commit_naive(gemm_q_k.smem_k);
+        // gmem_k.commit(gemm_q_k.smem_k);  // to delete
+        gmem_k.commit_naive(gemm_q_k.smem_k);
 
         // Make sure the data is in shared memory.
         __syncthreads();

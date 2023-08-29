@@ -473,6 +473,7 @@ inline __device__ void compute_dq_dk_dv_1xN_one_iter(const Params &params, Prng 
         // }
 
         smem_s_temp.template store_S<elem_type>(acc_p, loop_step_idx, l);
+        __syncthreads();
 
         // print S
         if (blockIdx.x==0 && blockIdx.y==0 && blockIdx.z==0 && loop_step_idx==0 && l==0) {
@@ -536,18 +537,20 @@ inline __device__ void compute_dq_dk_dv_1xN_one_iter(const Params &params, Prng 
         // Apply the mask.
         softmax.apply_mask(mask);
         
-        // if (false && blockIdx.x==0 && blockIdx.y==0 && blockIdx.z==0 && tidx==0 && loop_step_idx==0 && l==0) {
-        //     #pragma unroll
-        //     for( int mi = 0; mi < Mma_tile_p::MMAS_M; ++mi ) {
-        //         #pragma unroll
-        //         for( int ni = 0; ni < Mma_tile_p::MMAS_N; ++ni ) {
-        //             printf("after masked: tidx= %d mi= %d ni= %d softmax.elt_={%f,%f,%f,%f,%f,%f,%f,%f}\n", tidx, mi, ni,
-        //                 softmax.elt_[2 * mi + 0][4 * ni + 0], softmax.elt_[2 * mi + 0][4 * ni + 1], softmax.elt_[2 * mi + 0][4 * ni + 2], softmax.elt_[2 * mi + 0][4 * ni + 3],
-        //                 softmax.elt_[2 * mi + 1][4 * ni + 0], softmax.elt_[2 * mi + 1][4 * ni + 1], softmax.elt_[2 * mi + 1][4 * ni + 2], softmax.elt_[2 * mi + 1][4 * ni + 3]
-        //             );
-        //         }
-        //     }
-        // }
+        if (blockIdx.x==0 && blockIdx.y==0 && blockIdx.z==0 && loop_step_idx==0 && l==0) {
+            #pragma unroll
+            for( int mi = 0; mi < Mma_tile_p::MMAS_M; ++mi ) {
+                #pragma unroll
+                for( int ni = 0; ni < Mma_tile_p::MMAS_N; ++ni ) {
+                    printf("after masked: tidx= %d mi= %d ni= %d softmax.elt_={%f,%f,%f,%f,%f,%f,%f,%f}\n", tidx, mi, ni,
+                        softmax.elt_[2 * mi + 0][4 * ni + 0], softmax.elt_[2 * mi + 0][4 * ni + 1], softmax.elt_[2 * mi + 0][4 * ni + 2], softmax.elt_[2 * mi + 0][4 * ni + 3],
+                        softmax.elt_[2 * mi + 1][4 * ni + 0], softmax.elt_[2 * mi + 1][4 * ni + 1], softmax.elt_[2 * mi + 1][4 * ni + 2], softmax.elt_[2 * mi + 1][4 * ni + 3]
+                    );
+                }
+            }
+        }
+        __syncthreads();
+
         // Scale by log-sum-exp of the softmax
         // softmax.apply_exp(p_lse);
         softmax.template scale_apply_exp</*scale_max=*/false>(p_lse, params.scale_bmm1f);
@@ -568,20 +571,20 @@ inline __device__ void compute_dq_dk_dv_1xN_one_iter(const Params &params, Prng 
         static_assert(Mma_tile_dq::MMAS_K == Mma_tile_p::MMAS_N);
         softmax.template pack<elem_type>(frag_p);  // P/P^droppped
 
-        // if (false && blockIdx.x==0 && blockIdx.y==0 && blockIdx.z==0 && tidx==0 && loop_step_idx==0 && l==0) {
-        //     #pragma unroll
-        //     for( int mi = 0; mi < Mma_tile_p::MMAS_M; ++mi ) {
-        //         #pragma unroll
-        //         for( int ni = 0; ni < Mma_tile_p::MMAS_N; ++ni ) {
-        //             printf("after exp_and_pack: tidx= %d mi= %d ni= %d softmax.elt_={%f,%f,%f,%f,%f,%f,%f,%f}, p_lse={%f,%f}, scale_bmm1f=%f\n", tidx, mi, ni,
-        //                 softmax.elt_[2 * mi + 0][4 * ni + 0], softmax.elt_[2 * mi + 0][4 * ni + 1], softmax.elt_[2 * mi + 0][4 * ni + 2], softmax.elt_[2 * mi + 0][4 * ni + 3],
-        //                 softmax.elt_[2 * mi + 1][4 * ni + 0], softmax.elt_[2 * mi + 1][4 * ni + 1], softmax.elt_[2 * mi + 1][4 * ni + 2], softmax.elt_[2 * mi + 1][4 * ni + 3],
-        //                 p_lse[0], p_lse[1], params.scale_bmm1f
-        //             );
-        //         }
-        //     }
-        // }
-        // __syncthreads();
+        if (blockIdx.x==0 && blockIdx.y==0 && blockIdx.z==0 && loop_step_idx==0 && l==0) {
+            #pragma unroll
+            for( int mi = 0; mi < Mma_tile_p::MMAS_M; ++mi ) {
+                #pragma unroll
+                for( int ni = 0; ni < Mma_tile_p::MMAS_N; ++ni ) {
+                    printf("after exp_and_pack: tidx= %d mi= %d ni= %d softmax.elt_={%f,%f,%f,%f,%f,%f,%f,%f}, p_lse={%f,%f}, scale_bmm1f=%f\n", tidx, mi, ni,
+                        softmax.elt_[2 * mi + 0][4 * ni + 0], softmax.elt_[2 * mi + 0][4 * ni + 1], softmax.elt_[2 * mi + 0][4 * ni + 2], softmax.elt_[2 * mi + 0][4 * ni + 3],
+                        softmax.elt_[2 * mi + 1][4 * ni + 0], softmax.elt_[2 * mi + 1][4 * ni + 1], softmax.elt_[2 * mi + 1][4 * ni + 2], softmax.elt_[2 * mi + 1][4 * ni + 3],
+                        p_lse[0], p_lse[1], params.scale_bmm1f
+                    );
+                }
+            }
+        }
+        __syncthreads();
 
         // Store s * dmask to smem for transpose
         smem_s.store(frag_p);  // P/P^droppe
@@ -639,6 +642,18 @@ inline __device__ void compute_dq_dk_dv_1xN_one_iter(const Params &params, Prng 
             }
         }
 
+        // print dP
+        if (blockIdx.x==0 && blockIdx.y==0 && blockIdx.z==0 && loop_step_idx==0 && l==0) {
+            for (int mi = 0; mi < Mma_tile_p::MMAS_M; ++mi) {
+                for (int ni = 0; ni < Mma_tile_p::MMAS_N; ++ni) {
+                    printf("*** tidx= %d acc_dp[%d][%d]={%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f}\n", tidx,mi,ni,
+                        acc_dp[mi][ni].elt(0),acc_dp[mi][ni].elt(1),acc_dp[mi][ni].elt(2),acc_dp[mi][ni].elt(3),
+                        acc_dp[mi][ni].elt(4),acc_dp[mi][ni].elt(5),acc_dp[mi][ni].elt(6),acc_dp[mi][ni].elt(7)
+                    );
+                }
+            }
+        }
+
         auto pointwise_mult = [](float p, float dp, float d) {
             return p * ((!Is_dropout) || p >= 0.f ? dp : d);
         };
@@ -693,22 +708,22 @@ inline __device__ void compute_dq_dk_dv_1xN_one_iter(const Params &params, Prng 
 
         softmax.template pack<elem_type>(frag_p);  // dS
         
-        if (false && blockIdx.x==0 && blockIdx.y==0 && blockIdx.z==0 && tidx==0 && loop_step_idx==0 && l==0) {
-            #pragma unroll
-            for( int mi = 0; mi < Mma_tile_p::MMAS_M; ++mi ) {
-                #pragma unroll
-                for( int ni = 0; ni < Mma_tile_p::MMAS_N; ++ni ) {
-                    half *reg = (half *)(&frag_p[ni][mi].regs_[0]);
-                    printf("after assign: tidx= %d mi= %d ni= %d softmax.elt_={%f,%f,%f,%f,%f,%f,%f,%f}, frag_p[ni][mi]={%f,%f,%f,%f,%f,%f,%f,%f}\n", tidx, mi, ni,
-                        softmax.elt_[2 * mi + 0][4 * ni + 0], softmax.elt_[2 * mi + 0][4 * ni + 1], softmax.elt_[2 * mi + 0][4 * ni + 2], softmax.elt_[2 * mi + 0][4 * ni + 3],
-                        softmax.elt_[2 * mi + 1][4 * ni + 0], softmax.elt_[2 * mi + 1][4 * ni + 1], softmax.elt_[2 * mi + 1][4 * ni + 2], softmax.elt_[2 * mi + 1][4 * ni + 3],
-                        __half2float(reg[0]), __half2float(reg[1]), __half2float(reg[2]), __half2float(reg[3]),
-                        __half2float(reg[4]), __half2float(reg[5]), __half2float(reg[6]), __half2float(reg[7])
-                    );
-                }
-            }
-        }
-        __syncthreads();
+        // if (false && blockIdx.x==0 && blockIdx.y==0 && blockIdx.z==0 && tidx==0 && loop_step_idx==0 && l==0) {
+        //     #pragma unroll
+        //     for( int mi = 0; mi < Mma_tile_p::MMAS_M; ++mi ) {
+        //         #pragma unroll
+        //         for( int ni = 0; ni < Mma_tile_p::MMAS_N; ++ni ) {
+        //             half *reg = (half *)(&frag_p[ni][mi].regs_[0]);
+        //             printf("after assign: tidx= %d mi= %d ni= %d softmax.elt_={%f,%f,%f,%f,%f,%f,%f,%f}, frag_p[ni][mi]={%f,%f,%f,%f,%f,%f,%f,%f}\n", tidx, mi, ni,
+        //                 softmax.elt_[2 * mi + 0][4 * ni + 0], softmax.elt_[2 * mi + 0][4 * ni + 1], softmax.elt_[2 * mi + 0][4 * ni + 2], softmax.elt_[2 * mi + 0][4 * ni + 3],
+        //                 softmax.elt_[2 * mi + 1][4 * ni + 0], softmax.elt_[2 * mi + 1][4 * ni + 1], softmax.elt_[2 * mi + 1][4 * ni + 2], softmax.elt_[2 * mi + 1][4 * ni + 3],
+        //                 __half2float(reg[0]), __half2float(reg[1]), __half2float(reg[2]), __half2float(reg[3]),
+        //                 __half2float(reg[4]), __half2float(reg[5]), __half2float(reg[6]), __half2float(reg[7])
+        //             );
+        //         }
+        //     }
+        // }
+        // __syncthreads();
 
         if constexpr (has_attn_bias) {
             gmem_ds.template store<elem_type>(softmax.elt_);
@@ -731,7 +746,7 @@ inline __device__ void compute_dq_dk_dv_1xN_one_iter(const Params &params, Prng 
             int row = tidx / threads_per_row;
             int col = tidx % threads_per_row;
             half *temp = (half *)smem_dp.smem_ptr_ + row * Cta_tile_p::N + col * elts_per_thread;  // each thread print two rows elts.
-            printf("*** tidx= %d dS[%d][%d]={%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f}\n", tidx, row, col,
+            printf("*** tidx= %d dS[%d][%d]={%f,%f,%f,%f,%f,%f,%f,%f,%f,%f,%f,%f,%f,%f,%f,%f}\n", tidx, row, col,
                     __half2float(temp[0]), __half2float(temp[1]),
                     __half2float(temp[2]), __half2float(temp[3]),
                     __half2float(temp[4]), __half2float(temp[5]),
