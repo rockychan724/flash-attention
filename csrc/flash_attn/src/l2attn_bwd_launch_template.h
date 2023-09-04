@@ -58,8 +58,8 @@ void run_l2attn_bwd_loop(FMHA_dgrad_params &params, cudaStream_t stream, const b
     // constexpr int smem_size_dq_dk_dv = smem_size_q * 2 + smem_size_v * (Kernel_traits::V_IN_REGS ? 1 : 2) + smem_size_dq + smem_size_s * 2;
     constexpr int smem_size_dq_dk_dv = smem_size_q * 2 + smem_size_v * (Kernel_traits::V_IN_REGS ? 1 : 2) + smem_size_dq + smem_size_s * 3;
     constexpr int blocksize_c = Kernel_traits::Cta_tile_p::N;
-    printf("blocksize_c = %d, WARPS_N = %d, Smem size = %d, s_q=%d, s_v=%d, s_dq=%d, s_s=%d\n", 
-        blocksize_c, Kernel_traits::Cta_tile_p::WARPS_N, smem_size_dq_dk_dv, smem_size_q, smem_size_v, smem_size_dq, smem_size_s);
+    // printf("blocksize_c = %d, WARPS_N = %d, Smem size = %d, s_q=%d, s_v=%d, s_dq=%d, s_s=%d\n", 
+    //     blocksize_c, Kernel_traits::Cta_tile_p::WARPS_N, smem_size_dq_dk_dv, smem_size_q, smem_size_v, smem_size_dq, smem_size_s);
 
     bool is_dropout = params.p_dropout < 1.f;  // params.p_dropout is the probability of "keeping"
 
@@ -266,8 +266,8 @@ void run_l2attn_bwd_loop(FMHA_dgrad_params &params, cudaStream_t stream, const b
                 }
                 if (configure) return;
                 params.num_splits = 1;
-                printf("*** smem_size_dq_dk_dv=%d, num_splits=%d, seqlen_k=%d, block_c=%d\n", 
-                    smem_size_dq_dk_dv, params.num_splits, params.seqlen_k, blocksize_c);
+                // printf("*** smem_size_dq_dk_dv=%d, num_splits=%d, seqlen_k=%d, block_c=%d\n", 
+                //     smem_size_dq_dk_dv, params.num_splits, params.seqlen_k, blocksize_c);
                 if (params.num_splits == 1) {
                     dim3 grid(params.b, params.h, params.num_splits);
                     kernel<<<grid, Kernel_traits::THREADS, smem_size_dq_dk_dv, stream>>>(params);

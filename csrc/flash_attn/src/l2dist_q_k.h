@@ -93,12 +93,12 @@ struct L2Dist_Q_K {
         : smem_q(smem_, tidx), smem_k(smem_ + Smem_tile_q::BYTES_PER_TILE, tidx) {
         smem_q_ptr_ = (half *)smem_;
         smem_k_ptr_ = (half *)(smem_ + Smem_tile_q::BYTES_PER_TILE);
-        if (blockIdx.x==0 && blockIdx.y==0 && blockIdx.z==0 && tidx==0) {
-            printf("*** smem size (KB): Q=%d, K/V=%d, O=%d, S=%dB, total=%d\n", 
-                Smem_tile_q::BYTES_PER_TILE/1024, (SHARE_SMEM_FOR_K_AND_V ? 1 : 2) * Smem_tile_k::BYTES_PER_TILE / 1024,
-                Smem_tile_o::BYTES_PER_TILE/1024, SMEM_BYTES_SOFTMAX, SMEM_BYTES/1024
-            );
-        }
+        // if (blockIdx.x==0 && blockIdx.y==0 && blockIdx.z==0 && tidx==0) {
+        //     printf("*** smem size (KB): Q=%d, K/V=%d, O=%d, S=%dB, total=%d\n", 
+        //         Smem_tile_q::BYTES_PER_TILE/1024, (SHARE_SMEM_FOR_K_AND_V ? 1 : 2) * Smem_tile_k::BYTES_PER_TILE / 1024,
+        //         Smem_tile_o::BYTES_PER_TILE/1024, SMEM_BYTES_SOFTMAX, SMEM_BYTES/1024
+        //     );
+        // }
     }
 
     template<typename Acc, int M, int N>
