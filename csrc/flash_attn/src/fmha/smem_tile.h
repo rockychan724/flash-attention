@@ -1324,7 +1324,7 @@ struct Smem_tile_mma {
      * store dP to shared memory
     */
     template<typename Fragment, int M, int N>
-    inline __device__ void store_dP(const Fragment (&frag)[N][M]) {
+    inline __device__ void store_dP(const Fragment (&frag_dP)[N][M]) {
         static_assert(COLS == Cta_tile::N);
 
         int warp = tidx_ / Cta_tile::THREADS_PER_WARP/*32*/;
@@ -1351,15 +1351,56 @@ struct Smem_tile_mma {
                     int row_in_warp = lane/4 + (ri&1)*8;
                     int col_in_warp = lane%4*2 + (ri&2)*4;
                     uint32_t reg_ptr = smem_warp_base + row_in_warp * BYTES_PER_ROW + col_in_warp * BYTES_PER_ELT;
-                    fmha::sts(reg_ptr, frag[ni][mi].reg(ri));
-                    // *((uint32_t *)reg_ptr) = frag[ni][mi].reg(ri);
+                    fmha::sts(reg_ptr, frag_dP[ni][mi].reg(ri));
+                    // *((uint32_t *)reg_ptr) = frag_dP[ni][mi].reg(ri);
+                }
+            }
+        }
+    }
+
+    /**
+     * store dP/P to shared memory
+    */
+    template<typename Fragment, int M, int N>
+    inline __device__ void store_dP_div_P(const Fragment (&frag_dP)[N][M]) {
+        static_assert(COLS == Cta_tile::N);
+
+        int warp = tidx_ / Cta_tile::THREADS_PER_WARP/*32*/;
+        int lane = tidx_ % Cta_tile::THREADS_PER_WARP/*32*/;
+        int warp_mi = warp / Cta_tile::WARPS_N;
+        int warp_ni = warp % Cta_tile::WARPS_N;
+
+        #pragma unroll
+        for( int mi = 0; mi < M; mi++ ) {
+            #pragma unroll
+            for( int ni = 0; ni < N; ni++ ) {
+                uint32_t smem_cta_base = smem_ +  mi * BYTES_PER_CTA_ROW + ni * BYTES_PER_CTA_COL;
+                uint32_t smem_warp_base = smem_cta_base + warp_mi * BYTES_PER_WARP_ROW + warp_ni * BYTES_PER_WARP_COL;
+                /**
+                 * ref: https://docs.nvidia.com/cuda/parallel-thread-execution/index.html#matrix-fragments-for-mma-m16n8k16-with-floating-point-type
+                 * 0 <= ri < 4
+                 * ri=0: row = lane/4, col = lane%4*2
+                 * ri=1: row = lane/4 + 8, col = lane%4*2
+                 * ri=2: row = lane/4, col = lane%4*2 + 8
+                 * ri=3: row = lane/4 + 8, col = lane%4*2 + 8
+                */
+                #pragma once
+                for (int ri = 0; ri < 4; ++ri) {
+                    int row_in_warp = lane/4 + (ri&1)*8;
+                    int col_in_warp = lane%4*2 + (ri&2)*4;
+                    uint32_t dst_ptr = smem_warp_base + row_in_warp * BYTES_PER_ROW + col_in_warp * BYTES_PER_ELT;
+                    // uint32_t P_ptr = smem_P + smem_warp_base_offset + row_in_warp * BYTES_PER_ROW + col_in_warp * BYTES_PER_ELT;
+                    uint32_t P;
+                    fmha::lds(P, dst_ptr);  // load P
+                    uint32_t dP_div_P = h2div(frag_dP[ni][mi].reg(ri), P);
+                    fmha::sts(dst_ptr, dP_div_P);
                 }
             }
         }
     }
 
     template<typename elem_type=__half, typename Fragment, int M, int N>
-    inline __device__ void store_P(const Fragment (&frag_S)[M][N], int loop_step_idx, int l) {
+    inline __device__ void store_P(const Fragment (&frag_P)[M][N], int loop_step_idx, int l) {
         static_assert(COLS == Cta_tile::N);
 
         int warp = tidx_ / Cta_tile::THREADS_PER_WARP/*32*/;
@@ -1386,11 +1427,11 @@ struct Smem_tile_mma {
                     int row_in_warp = lane/4 + (ri&1)*8;
                     int col_in_warp = lane%4*2 + (ri&2)*4;
                     uint32_t reg_ptr = smem_warp_base + row_in_warp * BYTES_PER_ROW + col_in_warp * BYTES_PER_ELT;
-                    float elt0 = frag_S[mi][ni].elt(2*ri);
-                    float elt1 = frag_S[mi][ni].elt(2*ri+1);
+                    float elt0 = frag_P[mi][ni].elt(2*ri);
+                    float elt1 = frag_P[mi][ni].elt(2*ri+1);
                     uint32_t temp_reg = fmha::float2_pack<elem_type>(elt0, elt1);  // TODO: may reduce the accuracy.
                     fmha::sts(reg_ptr, temp_reg);
-                    // *((uint32_t *)reg_ptr) = frag[ni][mi].reg(ri);
+                    // *((uint32_t *)reg_ptr) = frag_P[ni][mi].reg(ri);
                     // if (false && blockIdx.x==0 && blockIdx.y==0 && blockIdx.z==0 && loop_step_idx==0 && l==0) {
                     //     half *temp = (half *)(&temp_reg);
                     //     printf("*** tidx= %d mi= %d ni= %d ri= %d elt0,elt1={%.3f,%.3f}, temp_reg={%.3f,%.3f}\n", tidx_, mi, ni, ri, 

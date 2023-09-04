@@ -119,21 +119,14 @@ struct L2Dist_dQ_dK {
         // Do this part of dQ = (K-Q)*dP/P.
         int warp = tidx / WARP_SIZE;
         int lane = tidx % WARP_SIZE;
-        // int warp_mi = warp / Cta_tile_dq::WARPS_N;  // warp_mi = 1
-        // int warp_ni = warp % Cta_tile_dq::WARPS_N;
-
-        // elem_type *warp_row_base_s = smem_p_ptr_;
-        // elem_type *warp_row_base_ds = smem_dp_ptr_;
-        // elem_type *warp_row_base_k = smem_k_ptr_ + warp * DQ_ELTS_PER_WARP_ROW_K/*1024*/;
-        // elem_type *warp_row_base_q = smem_q_ptr_;
 
         #pragma unroll
         for( int ki = 0; ki < Mma_tile_dq::MMAS_K; ++ki ) {  // K=4
             #pragma unroll
             for (int mi = 0; mi < M; ++mi) {  // M=1
-                elem_type *this_warp_p = smem_p_ptr_ + mi * DK_ELTS_PER_CTA_COL_P/*128*/
-                                        + ki * (Cta_tile_dq::WARPS_K/*8*/ * Mma_tile_dq::K_PER_MMA/*16*/)
-                                        + warp * Mma_tile_dq::K_PER_MMA/*16*/;
+                // elem_type *this_warp_p = smem_p_ptr_ + mi * DK_ELTS_PER_CTA_COL_P/*128*/
+                //                         + ki * (Cta_tile_dq::WARPS_K/*8*/ * Mma_tile_dq::K_PER_MMA/*16*/)
+                //                         + warp * Mma_tile_dq::K_PER_MMA/*16*/;
                 elem_type *this_warp_dp = smem_dp_ptr_ + mi * DQ_ELTS_PER_CTA_ROW_P/*4096*/
                                         + ki * (Cta_tile_dq::WARPS_K/*8*/ * Mma_tile_dq::K_PER_MMA/*16*/)
                                         + warp * Mma_tile_dq::K_PER_MMA/*16*/;
@@ -165,13 +158,13 @@ struct L2Dist_dQ_dK {
                     for (int ri = 0; ri < 8; ++ri) {
                         int row_in_warp = (lane >> 2) + 4 * (ri & 0x2);  // i
                         int col_in_warp = lane % 4 * 2 + 2 * (ri & 0x4) + (ri & 0x1);  // t
-                        const elem_type *p_row = this_warp_p + row_in_warp * DQ_ELTS_PER_ROW_P/*256*/;
+                        // const elem_type *p_row = this_warp_p + row_in_warp * DQ_ELTS_PER_ROW_P/*256*/;
                         const elem_type *dp_row = this_warp_dp + row_in_warp * DQ_ELTS_PER_ROW_P/*256*/;
                         // Attention: we use K^T to calculate, so the column `col_in_warp` is needed
                         const elem_type *k_col = this_warp_k + col_in_warp;
                         const elem_type &q_it = *(this_warp_q + row_in_warp * DQ_ELTS_PER_ROW_Q/*64*/ + col_in_warp);
                         float *dQ_it = &acc_dq[mi][ni].elt(ri);
-                        cal_dQ_it(dQ_it, p_row, dp_row, k_col, q_it, loop_step_idx, l);
+                        cal_dQ_it(dQ_it, /*p_row*/nullptr, dp_row, k_col, q_it, loop_step_idx, l);
                         // if (blockIdx.x==0 && blockIdx.y==0 && blockIdx.z==0 && loop_step_idx==0 && l==0 && ki==0 && ni==1) {
                         //     printf("*** tidx= %d warp= %d lane= %d ki= %d mi= %d ni= %d ri=%d,i=%d,t=%d, acc_dq[%d][%d].elt(%d)=%f, q_it=%f\n",
                         //         tidx,warp,lane,ki,mi,ni,ri,row_in_warp,col_in_warp,mi,ni,ri,*dQ_it,q_it_f32
@@ -212,16 +205,14 @@ struct L2Dist_dQ_dK {
         // Do this part of dK = (Q-K)*dP/P.
         int warp = tidx / WARP_SIZE;
         int lane = tidx % WARP_SIZE;
-        // int warp_mi = warp / Cta_tile_dq::WARPS_N;  // warp_mi = 1
-        // int warp_ni = warp % Cta_tile_dq::WARPS_N;
 
         #pragma unroll
         for( int ki = 0; ki < Mma_tile_dk::MMAS_K; ++ki ) {  // K=1
             #pragma unroll
             for (int mi = 0; mi < M; ++mi) {  // M=4
-                elem_type *this_warp_p = smem_p_ptr_ + ki * DK_ELTS_PER_CTA_ROW_P/*8192*/
-                                        + mi * DK_ELTS_PER_CTA_COL_P/*128*/
-                                        + warp * Mma_tile_dk::M_PER_MMA/*16*/;
+                // elem_type *this_warp_p = smem_p_ptr_ + ki * DK_ELTS_PER_CTA_ROW_P/*8192*/
+                //                         + mi * DK_ELTS_PER_CTA_COL_P/*128*/
+                //                         + warp * Mma_tile_dk::M_PER_MMA/*16*/;
                 elem_type *this_warp_dp = smem_dp_ptr_ + ki * DK_ELTS_PER_CTA_ROW_P/*8192*/
                                         + mi * DK_ELTS_PER_CTA_COL_P/*128*/
                                         + warp * Mma_tile_dk::M_PER_MMA/*16*/;
@@ -252,12 +243,12 @@ struct L2Dist_dQ_dK {
                     for (int ri = 0; ri < 8; ++ri) {
                         int row_in_warp = (lane >> 2) + 4 * (ri & 0x2);  // j
                         int col_in_warp = lane % 4 * 2 + 2 * (ri & 0x4) + (ri & 0x1);  // t
-                        const elem_type *p_col = this_warp_p + row_in_warp;
+                        // const elem_type *p_col = this_warp_p + row_in_warp;
                         const elem_type *dp_col = this_warp_dp + row_in_warp;
                         const elem_type *q_col = this_warp_q + col_in_warp;
                         const elem_type &k_jt = *(this_warp_k + row_in_warp * DK_ELTS_PER_ROW_K/*64*/ + col_in_warp);
                         float *dK_jt = &acc_dk[mi][ni].elt(ri);
-                        cal_dK_jt(dK_jt, p_col, dp_col, q_col, k_jt, loop_step_idx, l);
+                        cal_dK_jt(dK_jt, /*p_col*/nullptr, dp_col, q_col, k_jt, loop_step_idx, l);
                         // if (blockIdx.x==0 && blockIdx.y==0 && blockIdx.z==0 && loop_step_idx==0 && l==0 && mi==0 && ni==0) {
                         //     printf("*** tidx= %d warp= %d lane= %d ki= %d mi= %d ni= %d ri=%d,j=%d,t=%d, acc_dk[%d][%d].elt(%d)=%f, k_jt=%f\n",
                         //         tidx,warp,lane,ki,mi,ni,ri,row_in_warp,col_in_warp,mi,ni,ri,*dK_jt,__half2float(k_jt)
@@ -303,15 +294,10 @@ private:
         #pragma unroll
         for (int j = 0; j < Mma_tile_dq::K_PER_MMA/*16*/; ++j) {
             // TODO: don't use float
-            float p_ij = to_float_func_(p_row[j]);
+            // float p_ij = to_float_func_(p_row[j]);
             float dp_ij = to_float_func_(dp_row[j]);
             float k_jt = to_float_func_(k_col[j * DQ_ELTS_PER_ROW_K]);
-            *dQ_it += (q_it_f32 - k_jt) * dp_ij / p_ij;  // TODO: assert(p_ij != 0)
-            // if (blockIdx.x==0 && blockIdx.y==0 && blockIdx.z==0 && loop_step_idx==0 && l==0) {
-            //     printf("*** tidx= %d j=%d, p_ij=%f, dp_ij=%f, k_ij=%f, dQ_it=%f\n",
-            //         threadIdx.x,j,p_ij,dp_ij,k_jt,*dQ_it
-            //     );
-            // }
+            *dQ_it += (q_it_f32 - k_jt) * dp_ij;// / p_ij;  // TODO: assert(p_ij != 0)
         }
     }
 
@@ -321,10 +307,10 @@ private:
         #pragma unroll
         for (int i = 0; i < Mma_tile_dk::K_PER_MMA/*16*/; ++i) {
             // TODO: don't use float
-            float p_ij = to_float_func_(p_col[i * DK_ELTS_PER_ROW_P]);
+            // float p_ij = to_float_func_(p_col[i * DK_ELTS_PER_ROW_P]);
             float dp_ij = to_float_func_(dp_col[i * DK_ELTS_PER_ROW_P]);
             float q_it = to_float_func_(q_col[i * DK_ELTS_PER_ROW_Q]);
-            *dK_jt += (k_jt_f32 - q_it) * dp_ij / p_ij;  // TODO: assert(p_ij != 0)
+            *dK_jt += (k_jt_f32 - q_it) * dp_ij; // / p_ij;  // TODO: assert(p_ij != 0)
         }
     }
 

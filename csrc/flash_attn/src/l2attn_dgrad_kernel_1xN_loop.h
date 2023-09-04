@@ -284,7 +284,7 @@ inline __device__ void compute_dq_dk_dv_1xN_one_iter(const Params &params, Prng 
 
     Smem_tile_st smem_s(&smem_[Smem_tile_do::BYTES_PER_TILE + L2Dist::SMEM_OFFSET_O + Smem_tile_dq::BYTES_PER_TILE], tidx);
     Smem_tile_st smem_dp(&smem_[Smem_tile_do::BYTES_PER_TILE + L2Dist::SMEM_OFFSET_O + Smem_tile_dq::BYTES_PER_TILE + Smem_tile_st::BYTES_PER_TILE], tidx);
-    Smem_tile_st smem_p(&smem_[Smem_tile_do::BYTES_PER_TILE + L2Dist::SMEM_OFFSET_O + Smem_tile_dq::BYTES_PER_TILE + Smem_tile_st::BYTES_PER_TILE * 2], tidx);
+    // Smem_tile_st smem_p(&smem_[Smem_tile_do::BYTES_PER_TILE + L2Dist::SMEM_OFFSET_O + Smem_tile_dq::BYTES_PER_TILE + Smem_tile_st::BYTES_PER_TILE * 2], tidx);
 
     // Allocate the global memory tile loader for O.
     Gmem_tile_o gmem_o(params.o_ptr, params.o_row_stride_in_elts, params.o_head_stride_in_elts,
@@ -441,7 +441,8 @@ inline __device__ void compute_dq_dk_dv_1xN_one_iter(const Params &params, Prng 
     fmha::Fragment_accumulator acc_dk[Mma_tile_dkv::MMAS_M][Mma_tile_dkv::MMAS_N];
     fmha::Clear_accumulator<fmha::Accumulator_type, Cta_tile_dkv::WARPS_K>::apply(acc_dk);
 
-    L2DistGrad l2dist_dq_dk(gemm_q_k.smem_q.smem_ptr_, gemm_q_k.smem_k.smem_ptr_, smem_p.smem_ptr_, smem_dp.smem_ptr_, tidx);
+    // L2DistGrad l2dist_dq_dk(gemm_q_k.smem_q.smem_ptr_, gemm_q_k.smem_k.smem_ptr_, smem_p.smem_ptr_, smem_dp.smem_ptr_, tidx);
+    L2DistGrad l2dist_dq_dk(gemm_q_k.smem_q.smem_ptr_, gemm_q_k.smem_k.smem_ptr_, nullptr, smem_dp.smem_ptr_, tidx);
 
     int warp = tidx / Cta_tile_p::THREADS_PER_WARP;
     int lane = tidx % Cta_tile_p::THREADS_PER_WARP;
@@ -481,7 +482,8 @@ inline __device__ void compute_dq_dk_dv_1xN_one_iter(const Params &params, Prng 
         //     }
         // }
 
-        smem_p.template store_P<elem_type>(acc_p, loop_step_idx, l);
+        // smem_p.template store_P<elem_type>(acc_p, loop_step_idx, l);  // store P
+        smem_dp.template store_P<elem_type>(acc_p, loop_step_idx, l);  // store P
         __syncthreads();
 
         // Load the mask for that iteration.
@@ -690,8 +692,9 @@ inline __device__ void compute_dq_dk_dv_1xN_one_iter(const Params &params, Prng 
         }
 
         // Store dp to smem for transpose
-        // smem_dp.store(frag_p);  // dP
-        smem_dp.store_dP(frag_p);  // dP
+        // smem_dp.store(frag_p);  // store dP
+        // smem_dp.store_dP(frag_p);  // store dP
+        smem_dp.store_dP_div_P(frag_p);  // store dP/P
         __syncthreads();
 
         // gmem_s.store(frag_p, mask);
