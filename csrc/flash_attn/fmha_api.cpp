@@ -907,14 +907,13 @@ mha_bwd_block(const at::Tensor &dout,  // total x num_heads, x head_size
 
 
 void run_l2attn_fwd(Launch_params<FMHA_fprop_params> &launch_params) {
-    run_l2attn_fwd_hdim64(launch_params);
-    // if (launch_params.params.d <= 32) {
-    //     run_l2attn_fwd_hdim32(launch_params);
-    // } else if (launch_params.params.d <= 64) {
-    //     run_l2attn_fwd_hdim64(launch_params);
-    // } else if (launch_params.params.d <= 128) {
-    //     run_l2attn_fwd_hdim128(launch_params);
-    // }
+    if (launch_params.params.d <= 32) {
+        run_l2attn_fwd_hdim32(launch_params);
+    } else if (launch_params.params.d <= 64) {
+        run_l2attn_fwd_hdim64(launch_params);
+    } else if (launch_params.params.d <= 128) {
+        run_l2attn_fwd_hdim128(launch_params);
+    }
 }
 
 std::vector<at::Tensor>
@@ -1093,14 +1092,13 @@ l2attn_fwd(const at::Tensor &q,         // total_q x num_heads x head_size, tota
 }
 
 void run_l2attn_bwd(FMHA_dgrad_params &params, cudaStream_t stream, const bool configure) {
-    run_l2attn_bwd_hdim64(params, stream, configure);
-    // if (params.d <= 32) {
-    //     run_l2attn_bwd_hdim32(params, stream, configure);
-    // } else if (params.d <= 64) {
-    //     run_l2attn_bwd_hdim64(params, stream, configure);
-    // } else if (params.d <= 128) {
-    //     run_l2attn_bwd_hdim128(params, stream, configure);
-    // }
+    if (params.d <= 32) {
+        run_l2attn_bwd_hdim32(params, stream, configure);
+    } else if (params.d <= 64) {
+        run_l2attn_bwd_hdim64(params, stream, configure);
+    } else if (params.d <= 128) {
+        run_l2attn_bwd_hdim128(params, stream, configure);
+    }
 }
 
 std::vector<at::Tensor>

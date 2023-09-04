@@ -51,8 +51,8 @@ struct L2Dist_dQ_dK {
     using Cta_tile_dq = typename Kernel_traits::Cta_tile_o;
     using Cta_tile_dk =
         fmha::Cta_tile_extd<Cta_tile_p::N, Cta_tile_p::K, Cta_tile_p::M, Cta_tile_p::WARPS_N, 1, Cta_tile_p::WARPS_M>;
-    static_assert(Cta_tile_dk::M == 512 || Cta_tile_dk::M == 384 || Cta_tile_dk::M == 256 || Cta_tile_dk::M == 128);
-    static_assert(Cta_tile_dk::N == 64);
+    static_assert(Cta_tile_dk::M == 512 ||  Cta_tile_dk::M == 256 || Cta_tile_dk::M == 128);
+    static_assert(Cta_tile_dk::N == 16 || Cta_tile_dk::N == 32 || Cta_tile_dk::N == 64 || Cta_tile_dk::N == 128);
     static_assert(Cta_tile_dk::K == 16);
 
     using Mma_tile_dq = fmha::Hmma_tile<Cta_tile_dq>;

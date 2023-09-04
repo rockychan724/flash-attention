@@ -64,24 +64,48 @@ include_directories(
     cutlass/include
 )
 
+# set(CUDA_SEPARABLE_COMPILATION ON)
+# set(CUDA_RESOLVE_DEVICE_SYMBOLS ON)
+# set_target_properties(${PROJECT_NAME}
+#    PROPERTIES
+#        CUDA_SEPARABLE_COMPILATION ON
+#        CUDA_RESOLVE_DEVICE_SYMBOLS ON
+# )
+
+# add_library(gemm src/fmha/gemm.cu)
+# target_compile_options(gemm PRIVATE $<$<COMPILE_LANGUAGE:CUDA>:
+#     -g -G
+#     # -O0
+#     -U__CUDA_NO_HALF_OPERATORS__
+#     -U__CUDA_NO_HALF_CONVERSIONS__
+#     --expt-relaxed-constexpr
+#     --expt-extended-lambda
+#     --use_fast_math
+#     --ptxas-options=-v
+#     # --ptxas-options=-O0
+#     -lineinfo
+#     # -dlink
+#     -rdc=true
+#     >)
+
 # add_compile_definitions(_GLIBCXX_USE_CXX11_ABI=0)
 set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -g")
 pybind11_add_module(flash_attn_cuda
     fmha_api.cpp
-    # src/fmha_fwd_hdim32.cu
+    src/fmha_fwd_hdim32.cu
     src/fmha_fwd_hdim64.cu
-    # src/fmha_fwd_hdim128.cu
-    # src/fmha_bwd_hdim32.cu
+    src/fmha_fwd_hdim128.cu
+    src/fmha_bwd_hdim32.cu
     src/fmha_bwd_hdim64.cu
-    # src/fmha_bwd_hdim128.cu
+    src/fmha_bwd_hdim128.cu
     src/fmha_block_fprop_fp16_kernel.sm80.cu
     src/fmha_block_dgrad_fp16_kernel_loop.sm80.cu
-    # src/l2attn_fwd_hdim32.cu
+    src/l2attn_fwd_hdim32.cu
     src/l2attn_fwd_hdim64.cu
-    # src/l2attn_fwd_hdim128.cu
-    # src/l2attn_bwd_hdim32.cu
+    src/l2attn_fwd_hdim128.cu
+    src/l2attn_bwd_hdim32.cu
     src/l2attn_bwd_hdim64.cu
-    # src/l2attn_bwd_hdim128.cu
+    src/l2attn_bwd_hdim128.cu
 )
 target_link_libraries(flash_attn_cuda PRIVATE
     # ${TORCH_LIBRARIES}
@@ -92,6 +116,7 @@ target_link_libraries(flash_attn_cuda PRIVATE
     -ltorch_cuda
     -ltorch_python
     ${CUDA_LIBRARIES}
+    # gemm
 )
 target_compile_options(flash_attn_cuda PRIVATE $<$<COMPILE_LANGUAGE:CUDA>:
     -g -G
@@ -102,5 +127,7 @@ target_compile_options(flash_attn_cuda PRIVATE $<$<COMPILE_LANGUAGE:CUDA>:
     --use_fast_math
     --ptxas-options=-v
     -lineinfo
+    # -dlink
+    # -rdc=true
     >)
 # set(CMAKE_CUDA_FLAGS "${CMAKE_CUDA_FLAGS} -U__CUDA_NO_HALF_OPERATORS__ -U__CUDA_NO_HALF_CONVERSIONS__ --expt-relaxed-constexpr --expt-extended-lambda --use_fast_math --ptxas-options=-v -lineinfo")
