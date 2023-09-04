@@ -97,7 +97,8 @@ def py_mha(qkv, d):
     q = qkv[:, :, 0, :, :].permute(0,2,1,3)
     k = qkv[:, :, 1, :, :].permute(0,2,1,3)
     v = qkv[:, :, 2, :, :].permute(0,2,1,3)
-    p = torch.matmul(q.float(), k.permute(0,1,3,2).float()).float()
+    # p = torch.matmul(q, k.permute(0,1,3,2)).float()
+    p = torch.matmul(q.float(), k.permute(0,1,3,2).float())
     p_masked = p / math.sqrt(d) # + (1.0 - amask) * -10000.0
     s = torch.softmax(p_masked, -1).to(qkv.dtype)
     ctx = torch.matmul(s, v)
@@ -277,7 +278,7 @@ def run_op(s, b, h, d, fun_name: str="fused", process: str="fwd"):
         else:
             dout = torch.randn_like(qkv[:,0])
             output = torch.randn_like(qkv[:, 0])
-            softmax_lse = torch.randn([b, h, max_s]).float()
+            softmax_lse = torch.randn([b, h, max_s]).float().to(device)
             dqkv = torch.empty_like(qkv)
             fun = lambda : _l2attn_backward(
                 dout, qkv[:, 0], qkv[:, 1], qkv[:, 2], output, softmax_lse,
@@ -316,7 +317,7 @@ def test_op_perf():
         for r in res:
             print(f"{r:.2%}\t", end="")
         print()
-    seq_list = [512, 1024, 2048]  #, 4096]
+    seq_list = [256, 512, 1024, 2048]  #, 4096]
     batch_list = [4, 8, 16]  #,32,64,128]
     for s in seq_list:
         print(f"================================= s={s} ======================")
@@ -324,12 +325,12 @@ def test_op_perf():
         baseline_cost_all, baseline_gpumem_all = [], []
         for b in batch_list:
             print(f"=============== b={b}")
-            bc, bm = run_op(s, b, 8, 64, "cdist", "fwd")
+            bc, bm = run_op(s, b, 8, 64, "cdist", "bwd")
             baseline_cost_all.append(bc*1000)
             baseline_gpumem_all.append(bm/1024/1024/1024)
 
             torch.cuda.empty_cache()
-            fc, fm = run_op(s, b, 8, 64, "fused", "fwd")
+            fc, fm = run_op(s, b, 8, 64, "fused", "bwd")
             fused_cost_all.append(fc*1000)
             fused_gpumem_all.append(fm/1024/1024/1024)
         for b in batch_list:
