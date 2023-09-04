@@ -1064,6 +1064,7 @@ inline __device__ void compute_dq_dk_dv_1xN_one_iter(const Params &params, Prng 
     Gmem_tile_dv gmem_dv(params.dv_ptr, params.dv_row_stride_in_elts, params.dv_head_stride_in_elts,
                          params.d, binfo, tidx, false);
     if (!Is_first) {
+        gmem_dv.move(loop_step_idx);
     }
     gmem_dv.store(dv_out);
 
