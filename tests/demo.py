@@ -6,6 +6,7 @@ from time import time
 
 import numpy as np
 import torch
+import torch.nn.functional as F
 from einops import rearrange
 from flash_attn.flash_attention import FlashMHA, FlashAttention
 from flash_attn.flash_attn_interface import _flash_attn_forward, _flash_attn_backward, _l2attn_forward, _l2attn_backward
@@ -25,6 +26,12 @@ def stop():
     ret = _cudart.cudaProfilerStop()
     if ret != 0:
         raise Exception("cudaProfilerStop() returned %d" % ret)
+
+
+def cos_sim(a, b):
+    a = a.reshape(1, -1)
+    b = b.reshape(1, -1)
+    return F.cosine_similarity(a, b).detach().cpu().item()
 
 
 def test_FlashMHA():
@@ -223,7 +230,7 @@ class TestL2AttnBwd(unittest.TestCase):
         q = qkv[:, :, 0, :, :].permute(0,2,1,3)
         k = qkv[:, :, 1, :, :].permute(0,2,1,3)
         v = qkv[:, :, 2, :, :].permute(0,2,1,3)
-        p = torch.matmul(q, k.permute(0,1,3,2)).float()
+        p = torch.matmul(q.float(), k.permute(0,1,3,2).float()).float()
         p_masked = p / math.sqrt(d) # + (1.0 - amask) * -10000.0
         s = torch.softmax(p_masked, -1).to(qkv.dtype)
         ctx = torch.matmul(s, v)
@@ -244,7 +251,7 @@ class TestL2AttnBwd(unittest.TestCase):
         return ctx, p
     
     def run_acc(self, s, b, h, d, l2_attn: bool=True):
-        print(f'Test s={s}, b={b}, h={h}, d={d}')
+        print(f'**************************** Test s={s}, b={b}, h={h}, d={d}')
 
         torch.manual_seed(1234)
         torch.cuda.manual_seed(1234)
@@ -253,7 +260,7 @@ class TestL2AttnBwd(unittest.TestCase):
         dtype = torch.float16
 
         # q = torch.arange(0, h * d).type(dtype).to(device)
-        # k = 2 * torch.arange(0, h * d).type(dtype).to(device)
+        # k = torch.arange(0, h * d).type(dtype).to(device) + 1
         # v = k.clone()
         # qkv_raw = torch.stack([q,k,v], 0).unsqueeze(0).unsqueeze(0).repeat(b,s,1,1).view(b,s,3,h,d)
         qkv_raw = torch.randn(
@@ -290,8 +297,12 @@ class TestL2AttnBwd(unittest.TestCase):
             # end()
             output_ref, l2 = self.py_mha(qkv_raw, d)
 
-        # import pdb; pdb.set_trace(); # print(-torch.cdist(qkv[0,0,0,0].unsqueeze(0).float(), qkv[0,0,0,1].unsqueeze(0).float(), 2)/8); # for debug
         output_eval = rearrange(output, '(b s) ... -> b s ...', b=batch_size)
+
+        print("cos(output_eval, output_ref):", cos_sim(output_eval, output_ref))
+        print(f'Output max diff: {(output_eval - output_ref).abs().max().item()}')
+        print(f'Output mean diff: {(output_eval - output_ref).abs().mean().item()}')
+        # import pdb; pdb.set_trace(); # print(-torch.cdist(qkv[0,0,0,0].unsqueeze(0).float(), qkv[0,0,0,1].unsqueeze(0).float(), 2)/8); # for debug
         self.assertTrue(torch.allclose(output_ref.float(), output_eval.float(), atol=1e-3))
 
         labels = torch.randn_like(output_ref.float())
@@ -320,18 +331,27 @@ class TestL2AttnBwd(unittest.TestCase):
 
         dqkv = dqkv.view(b,s,3,h,d)
 
-        import pdb; pdb.set_trace()
+        print("cos(dQ, dQ_ref):", cos_sim(dqkv[:,:,0,:,:], qkv_raw.grad[:,:,0,:,:]))
+        print("cos(dK, dK_ref):", cos_sim(dqkv[:,:,1,:,:], qkv_raw.grad[:,:,1,:,:]))
+        print("cos(dV, dV_ref):", cos_sim(dqkv[:,:,2,:,:], qkv_raw.grad[:,:,2,:,:]))
+        print(f'dQ max diff: {(dqkv[:,:,0,:,:] - qkv_raw.grad[:,:,0,:,:]).abs().max().item()}')
+        print(f'dQ mean diff: {(dqkv[:,:,0,:,:] - qkv_raw.grad[:,:,0,:,:]).abs().mean().item()}')
+        print(f'dK max diff: {(dqkv[:,:,1,:,:] - qkv_raw.grad[:,:,1,:,:]).abs().max().item()}')
+        print(f'dK mean diff: {(dqkv[:,:,1,:,:] - qkv_raw.grad[:,:,1,:,:]).abs().mean().item()}')
+        print(f'dV max diff: {(dqkv[:,:,2,:,:] - qkv_raw.grad[:,:,2,:,:]).abs().max().item()}')
+        print(f'dV mean diff: {(dqkv[:,:,2,:,:] - qkv_raw.grad[:,:,2,:,:]).abs().mean().item()}')
+        # import pdb; pdb.set_trace()
         self.assertTrue(torch.allclose(qkv_raw.grad.float(), dqkv.float(), atol=1e-3))
 
 
     def test_acc(self):
         dim_list = [64]
-        seq_list = [128]  #, 4096]
-        batch_list = [4]  #,32,64,128]
+        seq_list = [128, 256, 512, 1024, 2048]
+        batch_list = [4,8]
         for d in dim_list:
             for s in seq_list:
                 for b in batch_list:
-                    self.run_acc(s, b, 8, d)
+                    self.run_acc(s, b, 8, d, False)
 
 
 def test_dQ():
