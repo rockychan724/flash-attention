@@ -265,7 +265,6 @@ void run_l2attn_bwd_loop(FMHA_dgrad_params &params, cudaStream_t stream, const b
                     );
                 }
                 if (configure) return;
-                params.num_splits = 1;
                 // printf("*** smem_size_dq_dk_dv=%d, num_splits=%d, seqlen_k=%d, block_c=%d\n", 
                 //     smem_size_dq_dk_dv, params.num_splits, params.seqlen_k, blocksize_c);
                 if (params.num_splits == 1) {
