@@ -159,9 +159,6 @@ class TestL2Attn(unittest.TestCase):
         dim_list = [32, 64, 128]
         seq_list = [128, 256, 512, 1024, 2048, 4096]
         batch_list = [4, 8, 16]
-        dim_list = [32, 64]
-        seq_list = [128, 256, 512, 1024]
-        batch_list = [4, 8]
         for d in dim_list:
             for s in seq_list:
                 for b in batch_list:
