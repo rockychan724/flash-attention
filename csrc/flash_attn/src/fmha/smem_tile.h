@@ -1345,7 +1345,7 @@ struct Smem_tile_mma {
                  * ri=2: row = lane/4, col = lane%4*2 + 8
                  * ri=3: row = lane/4 + 8, col = lane%4*2 + 8
                 */
-                #pragma once
+                #pragma unroll
                 for (int ri = 0; ri < 4; ++ri) {
                     int row_in_warp = lane/4 + (ri&1)*8;
                     int col_in_warp = lane%4*2 + (ri&2)*4;
@@ -1383,7 +1383,7 @@ struct Smem_tile_mma {
                  * ri=2: row = lane/4, col = lane%4*2 + 8
                  * ri=3: row = lane/4 + 8, col = lane%4*2 + 8
                 */
-                #pragma once
+                #pragma unroll
                 for (int ri = 0; ri < 4; ++ri) {
                     int row_in_warp = lane/4 + (ri&1)*8;
                     int col_in_warp = lane%4*2 + (ri&2)*4;
@@ -1421,7 +1421,7 @@ struct Smem_tile_mma {
                  * ri=2: row = lane/4, col = lane%4*2 + 8
                  * ri=3: row = lane/4 + 8, col = lane%4*2 + 8
                 */
-                #pragma once
+                #pragma unroll
                 for (int ri = 0; ri < 4; ++ri) {
                     int row_in_warp = lane/4 + (ri&1)*8;
                     int col_in_warp = lane%4*2 + (ri&2)*4;
