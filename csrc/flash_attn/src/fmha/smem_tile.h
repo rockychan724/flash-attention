@@ -60,24 +60,24 @@ template<
 struct Smem_tile_without_skews {
 
     // The size in bits of each element.
-    enum { BITS_PER_ELEMENT = BITS_PER_ELEMENT_ };  // 16
+    enum { BITS_PER_ELEMENT = BITS_PER_ELEMENT_ };
     // The size in bytes of a single STS.
-    enum { BYTES_PER_STS = BYTES_PER_STS_ };  // 16
+    enum { BYTES_PER_STS = BYTES_PER_STS_ };
     // The number of elements per STS.
-    enum { ELEMENTS_PER_STS = BYTES_PER_STS * 8 / BITS_PER_ELEMENT };  // 8
+    enum { ELEMENTS_PER_STS = BYTES_PER_STS * 8 / BITS_PER_ELEMENT };
     // To support arbitrary N, we pad some values to a power-of-2.
-    enum { N_WITH_PADDING = Next_power_of_two<N_>::VALUE };  // 64(or 32 128) which depends on the value of dimension
+    enum { N_WITH_PADDING = Next_power_of_two<N_>::VALUE };
     // The number of bytes per row without packing of rows.
-    enum { BYTES_PER_ROW_BEFORE_PACKING = N_WITH_PADDING * BITS_PER_ELEMENT / 8 };  // 128(or 64 256)
+    enum { BYTES_PER_ROW_BEFORE_PACKING = N_WITH_PADDING * BITS_PER_ELEMENT / 8 };
     // The number of bytes per row -- we want at least 128B per row.
-    enum { BYTES_PER_ROW = Max<BYTES_PER_ROW_BEFORE_PACKING, 128>::VALUE };  // 128(or 128 256)
+    enum { BYTES_PER_ROW = Max<BYTES_PER_ROW_BEFORE_PACKING, 128>::VALUE };
     // The number of rows in shared memory (two rows may be packed into a single one).
-    enum { ROWS = M_ * BYTES_PER_ROW_BEFORE_PACKING / BYTES_PER_ROW };  // M_(or M_/2 M_)
+    enum { ROWS = M_ * BYTES_PER_ROW_BEFORE_PACKING / BYTES_PER_ROW };
 
     // The number of threads per row.
-    enum { THREADS_PER_ROW_UNBOUNDED = BYTES_PER_ROW / BYTES_PER_STS };  // 8(or 8 16)
+    enum { THREADS_PER_ROW_UNBOUNDED = BYTES_PER_ROW / BYTES_PER_STS };
     // The number of threads per row.
-    enum { THREADS_PER_ROW = Min<Cta_tile::THREADS_PER_CTA, THREADS_PER_ROW_UNBOUNDED>::VALUE };  // 8(or 8 16)
+    enum { THREADS_PER_ROW = Min<Cta_tile::THREADS_PER_CTA, THREADS_PER_ROW_UNBOUNDED>::VALUE };
 
     // The number of STS per row.
     enum { STS_PER_ROW = BYTES_PER_ROW / THREADS_PER_ROW / BYTES_PER_STS };
@@ -519,7 +519,7 @@ struct Smem_tile_row_a : public Smem_tile_without_skews<Cta_tile,
 };
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////
-// <Cta_tile_q, Row, 16, 2>
+
 template<
     // The dimensions of the tile computed by the CTA.
     typename Cta_tile,
@@ -1027,7 +1027,7 @@ struct Smem_tile_o {
     // The size of each STS.
     static constexpr int BYTES_PER_STS = 8;
     // The size of each row in shared memory.
-    static constexpr int BYTES_PER_ROW = Cta_tile::N * Cta_tile::WARPS_K * BYTES_PER_ELEMENT;  // fwd:64*4*4 bwd:64*8*4
+    static constexpr int BYTES_PER_ROW = Cta_tile::N * Cta_tile::WARPS_K * BYTES_PER_ELEMENT;
 
     // The size of each LDS.
     static constexpr int BYTES_PER_LDS = 16;
@@ -1038,16 +1038,16 @@ struct Smem_tile_o {
     // The number of "rows" to process per loop iteration (in the "epilogue").
     static constexpr int ROWS_PER_LOOP = ROWS <= 64 ? ROWS : (int)Mma_tile::M_PER_MMA_PER_CTA;
     // The number of outer loops.
-    static constexpr int LOOPS = ROWS / ROWS_PER_LOOP;  // 1
+    static constexpr int LOOPS = ROWS / ROWS_PER_LOOP;
     // Make sure it matches our expectations.
     static_assert(LOOPS == 1 || LOOPS == (int)Mma_tile::MMAS_M, "");
 
     // The number of rows loaded per LDS.
-    static constexpr int ROWS_PER_LDS = Cta_tile::THREADS_PER_CTA / THREADS_PER_ROW;  // fwd:8 bwd:16
+    static constexpr int ROWS_PER_LDS = Cta_tile::THREADS_PER_CTA / THREADS_PER_ROW;
     // Do we have to guard against partial writes/reads.
     static constexpr bool HAS_INCOMPLETE_LDS = ROWS_PER_LOOP % ROWS_PER_LDS != 0;
     // The total number of LDS per loop.
-    static constexpr int LDS_PER_LOOP = fmha::DivUpConstexpr(ROWS_PER_LOOP, ROWS_PER_LDS);  // fwd:2 bwd:1
+    static constexpr int LDS_PER_LOOP = fmha::DivUpConstexpr(ROWS_PER_LOOP, ROWS_PER_LDS);
 
     // The amount of shared memory.
     static constexpr int BYTES_PER_TILE = ROWS_PER_LOOP * BYTES_PER_ROW;
@@ -1243,21 +1243,20 @@ struct Smem_tile_mma {
     using Mma_tile = fmha::Hmma_tile<Cta_tile>;
     using Fragment = fmha::Fragment_a<fmha::Col>;
 
-    enum { COLS = Cta_tile::N };  // 128
+    enum { COLS = Cta_tile::N };
     enum { BYTES_PER_ELT = 2 };
     enum { BYTES_PER_STS = 4 };
     enum { BYTES_PER_ROW = COLS * BYTES_PER_ELT };  // TODO
     enum { BYTES_PER_TILE = Cta_tile::M * BYTES_PER_ROW };
 
-    enum { WARPS_M = Cta_tile::WARPS_M };  // 1
-    enum { WARPS_N = Cta_tile::WARPS_N };  // 8
-    enum { WARPS_K = Cta_tile::WARPS_K };  // 1
+    enum { WARPS_M = Cta_tile::WARPS_M };
+    enum { WARPS_N = Cta_tile::WARPS_N };
+    enum { WARPS_K = Cta_tile::WARPS_K };
 
     enum { BYTES_PER_CTA_ROW = Mma_tile::M_PER_MMA_PER_CTA * BYTES_PER_ROW };
     enum { BYTES_PER_CTA_COL = Mma_tile::N_PER_MMA_PER_CTA * BYTES_PER_ELT };
-    enum { BYTES_PER_WARP_ROW = Mma_tile::M_PER_MMA * BYTES_PER_ROW };  // 16*
-    enum { BYTES_PER_WARP_COL = Mma_tile::N_PER_MMA * BYTES_PER_ELT };  // 16*2=32
-    // enum { BYTES_PER_CTA = BYTES_PER_STS}
+    enum { BYTES_PER_WARP_ROW = Mma_tile::M_PER_MMA * BYTES_PER_ROW };
+    enum { BYTES_PER_WARP_COL = Mma_tile::N_PER_MMA * BYTES_PER_ELT };
 
     static_assert(WARPS_K == 1);
     inline __device__ Smem_tile_mma(char *smem, int tidx): smem_ptr_(smem), tidx_(tidx) {

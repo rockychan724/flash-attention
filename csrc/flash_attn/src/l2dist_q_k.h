@@ -172,22 +172,6 @@ struct L2Dist_Q_K {
         }
     }
 
-    __device__ inline void load_q() {
-        
-    }
-
-    __device__ inline void reload_q() {
-        
-    }
-
-    __device__ inline void load_k() {
-
-    }
-
-    __device__ inline void reload_k() {
-
-    }
-
     half *smem_q_ptr_, *smem_k_ptr_;
     Smem_tile_q smem_q;
     Smem_tile_k smem_k;

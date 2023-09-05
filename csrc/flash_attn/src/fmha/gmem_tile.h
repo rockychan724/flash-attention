@@ -49,22 +49,22 @@ struct Gmem_tile_qkv {
 
     using Cta_tile = Cta_tile_;
     // xh
-    static constexpr int COLS = COLS_;  // qk:64
+    static constexpr int COLS = COLS_;
 
-    static constexpr int BYTES_PER_ELEMENT = BITS_PER_ELEMENT / 8;  // 2
-    // The size of each LDG.  // LDG may be an instruction that load from global memory
-    static constexpr int BYTES_PER_LDG = BYTES_PER_LDGS_;  // 16
+    static constexpr int BYTES_PER_ELEMENT = BITS_PER_ELEMENT / 8;
+    // The size of each LDG.
+    static constexpr int BYTES_PER_LDG = BYTES_PER_LDGS_;
     // The size of a row in bytes.
-    static constexpr int BYTES_PER_ROW = COLS * BITS_PER_ELEMENT / 8;  // qk:128
+    static constexpr int BYTES_PER_ROW = COLS * BITS_PER_ELEMENT / 8;
 
     // The number of threads to load a "row" of the matrix.
-    static constexpr int THREADS_PER_ROW = BYTES_PER_ROW / BYTES_PER_LDG;  // qk:8
+    static constexpr int THREADS_PER_ROW = BYTES_PER_ROW / BYTES_PER_LDG;
 
-    static constexpr int ROWS = ROWS_;  //  q:16 k:256
-    // The number of "rows" loaded per LDG.  // I think it should be ROWS_PER_CTA
-    static constexpr int ROWS_PER_LDG = Cta_tile::THREADS_PER_CTA / THREADS_PER_ROW;  // qk:16
+    static constexpr int ROWS = ROWS_;
+    // The number of "rows" loaded per LDG.
+    static constexpr int ROWS_PER_LDG = Cta_tile::THREADS_PER_CTA / THREADS_PER_ROW;
     // The number of LDGs needed to load a chunk of the Q matrix.
-    static constexpr int LDGS = DivUpConstexpr(ROWS, ROWS_PER_LDG);  // q:1 k:16
+    static constexpr int LDGS = DivUpConstexpr(ROWS, ROWS_PER_LDG);
 
     // Ctor.
     template< typename BInfo >
@@ -75,7 +75,7 @@ struct Gmem_tile_qkv {
         , actual_seqlen(use_seqlen_q ? binfo.actual_seqlen_q : binfo.actual_seqlen_k)
         , ptr(reinterpret_cast<char *>(ptr_))
         , tidx_(tidx)
-        , col_predicate((tidx % THREADS_PER_ROW) * (BYTES_PER_LDG / BYTES_PER_ELEMENT) < headdim) {  // TODO: to find how many cases satisfy col_predicate equal to false.
+        , col_predicate((tidx % THREADS_PER_ROW) * (BYTES_PER_LDG / BYTES_PER_ELEMENT) < headdim) {
 
         // Compute the position in the sequence (within the CTA for the moment).
         int row = tidx / THREADS_PER_ROW;

@@ -8,7 +8,7 @@ import pytest
 
 from einops import rearrange, repeat
 
-from flash_attn.flash_attn_interface import l2attn_unpadded_qkvpacked_func, flash_attn_func, flash_attn_unpadded_qkvpacked_func, _get_block_size, flash_attn_unpadded_kvpacked_func, flash_attn_unpadded_func
+from flash_attn.flash_attn_interface import flash_attn_func, flash_attn_unpadded_qkvpacked_func, _get_block_size, flash_attn_unpadded_kvpacked_func, flash_attn_unpadded_func
 from flash_attn.flash_attn_interface import flash_attn_unpadded_qkvpacked_split_func
 from flash_attn.bert_padding import unpad_input, pad_input, index_first_axis
 
@@ -178,59 +178,6 @@ def attention_ref(q, k, v, query_padding_mask=None, key_padding_mask=None, dropo
     return output.to(dtype=dtype_og), attention.to(dtype=dtype_og)
 
 
-def l2attention_ref(q, k, v, query_padding_mask=None, key_padding_mask=None, dropout_p=0.0,
-                  dropout_mask=None, causal=False, bias=None, upcast=True, reorder_ops=False):
-    """
-    Arguments:
-        q: (batch_size, seqlen_q, nheads, head_dim)
-        k: (batch_size, seqlen_k, nheads, head_dim)
-        v: (batch_size, seqlen_k, nheads, head_dim)
-        query_padding_mask: (batch_size, seqlen_q)
-        key_padding_mask: (batch_size, seqlen_k)
-        dropout_p: float
-        dropout_mask: (batch_size, nheads, seqlen_q, seqlen_k)
-        bias: (batch_size, nheads, seqlen_q, seqlen_k)
-        upcast: whether to cast all inputs to fp32, do all computation in fp32, then cast
-            output back to fp16/bf16.
-        reorder_ops: whether to change the order of operations (scaling k instead of scaling k, etc.)
-            without changing the math. This is to estimate the numerical error from operation
-            reordering.
-    Output:
-        output: (batch_size, seqlen_q, nheads, head_dim)
-        attention: (batch_size, nheads, seqlen_q, seqlen_k), softmax after dropout
-    """
-    dtype_og = q.dtype
-    if upcast:
-        q, k, v = q.float(), k.float(), v.float()
-    seqlen_q, seqlen_k = q.shape[1], k.shape[1]
-    d = q.shape[-1]
-    # if not reorder_ops:
-    #     scores = torch.einsum('bthd,bshd->bhts', q / math.sqrt(d), k)
-    # else:
-    #     scores = torch.einsum('bthd,bshd->bhts', q, k / math.sqrt(d))
-    scores = -torch.cdist(q.permute(0,2,1,3), k.permute(0,2,1,3)) / math.sqrt(d)
-    if bias is not None:
-        scores = (scores + bias).to(dtype=scores.dtype)
-    if key_padding_mask is not None:
-        scores.masked_fill_(rearrange(~key_padding_mask, 'b s -> b 1 1 s'), float('-inf'))
-    if causal:
-        causal_mask = torch.triu(torch.ones(seqlen_q, seqlen_k, dtype=torch.bool, device=q.device), 1)
-        scores.masked_fill_(causal_mask, float('-inf'))
-    attention = torch.softmax(scores, dim=-1)
-    dropout_scaling = 1.0 / (1 - dropout_p)
-    # attention_drop = attention.masked_fill(~dropout_mask, 0.0) * dropout_scaling
-    # output = torch.einsum('bhts,bshd->bthd', attention_drop , v)
-    if dropout_mask is not None:
-        attention_drop = attention.masked_fill(~dropout_mask, 0.0)
-    else:
-        attention_drop = attention
-    output = torch.einsum('bhts,bshd->bthd', attention_drop, v * dropout_scaling)
-    if query_padding_mask is not None:
-        output.masked_fill_(rearrange(~query_padding_mask, 'b s -> b s 1 1'), 0.0)
-        attention = attention.masked_fill(rearrange(~query_padding_mask, 'b s -> b 1 s 1'), 0.0)
-    return output.to(dtype=dtype_og), attention.to(dtype=dtype_og)
-
-
 def attention_kvpacked_ref(q, kv, query_padding_mask=None, key_padding_mask=None, dropout_p=0.0,
                            dropout_mask=None, causal=False, upcast=True, reorder_ops=False):
     return attention_ref(q, kv[:, :, 0], kv[:, :, 1], query_padding_mask,
@@ -241,13 +188,6 @@ def attention_kvpacked_ref(q, kv, query_padding_mask=None, key_padding_mask=None
 def attention_qkvpacked_ref(qkv, key_padding_mask=None, dropout_p=0.0,
                             dropout_mask=None, causal=False, upcast=True, reorder_ops=False):
     return attention_ref(qkv[:, :, 0], qkv[:, :, 1], qkv[:, :, 2], key_padding_mask,
-                         key_padding_mask, dropout_p, dropout_mask, upcast=upcast, causal=causal,
-                         reorder_ops=reorder_ops)
-
-
-def l2attention_qkvpacked_ref(qkv, key_padding_mask=None, dropout_p=0.0,
-                            dropout_mask=None, causal=False, upcast=True, reorder_ops=False):
-    return l2attention_ref(qkv[:, :, 0], qkv[:, :, 1], qkv[:, :, 2], key_padding_mask,
                          key_padding_mask, dropout_p, dropout_mask, upcast=upcast, causal=causal,
                          reorder_ops=reorder_ops)
 
@@ -355,42 +295,6 @@ def normalize_flash_attn_S(attn_unnorm, q, k, v, query_padding_mask=None, key_pa
     _, seqlen_q, _, head_dim = q.shape
     seqlen_k = k.shape[1]
     scores = torch.einsum('bthd,bshd->bhts', q / math.sqrt(head_dim), k)
-    if key_padding_mask is not None:
-        scores.masked_fill_(rearrange(~key_padding_mask, 'b s -> b 1 1 s'), float('-inf'))
-    if causal:
-        causal_mask = torch.triu(torch.ones(seqlen_q, seqlen_k, dtype=torch.bool, device=q.device), 1)
-        scores.masked_fill_(causal_mask, float('-inf'))
-    block_size = _get_block_size(scores.device, head_dim, is_dropout)
-    scores_block = scores.split(block_size, dim=-1)
-    lse_block = torch.stack([torch.logsumexp(s, dim=-1) for s in scores_block], dim=-1)
-    lcse_block = torch.logcumsumexp(lse_block, dim=-1).unbind(dim=-1)
-    scores_max_block = ([torch.amax(scores_block[0], dim=-1)]
-                        + [torch.maximum(torch.amax(s, dim=-1), lcse)
-                           for s, lcse in zip(scores_block[1:], lcse_block[:-1])])
-    attn_unnorm_block = attn_unnorm.split(block_size, dim=-1)
-    attn_norm = torch.cat([a / rearrange(torch.exp(lcse_block[-1] - m), 'b h s -> b h s 1')
-                           for a, m in zip(attn_unnorm_block, scores_max_block)], dim=-1)
-    if query_padding_mask is not None:
-        attn_norm.masked_fill_(rearrange(~query_padding_mask, 'b s -> b 1 s 1'), 0.0)
-    return attn_norm.to(dtype=attn_unnorm.dtype)
-
-
-def normalize_l2attn_S(attn_unnorm, q, k, v, query_padding_mask=None, key_padding_mask=None,
-                           is_dropout=False, causal=False):
-    """
-    Arguments:
-        q: (batch_size, seqlen_q, nheads, head_dim)
-        k, v: (batch_size, seqlen_k, nheads, head_dim)
-        key_padding_mask: (batch_size, seqlen_q)
-    Output:
-        softmax_lse: (batch_size, nheads, seqlen_q)
-        softmax_max: (batch_size, nheads, seqlen_q)
-    """
-    q, k, v = q.float(), k.float(), v.float()
-    _, seqlen_q, _, head_dim = q.shape
-    seqlen_k = k.shape[1]
-    # scores = torch.einsum('bthd,bshd->bhts', q / math.sqrt(head_dim), k)
-    scores = -torch.cdist(q.permute(0,2,1,3), k.permute(0,2,1,3)) / math.sqrt(head_dim)
     if key_padding_mask is not None:
         scores.masked_fill_(rearrange(~key_padding_mask, 'b s -> b 1 1 s'), float('-inf'))
     if causal:
@@ -1100,93 +1004,3 @@ def test_flash_attn_triton_race_condition(seqlen_q, seqlen_k, d, causal, dtype, 
         assert equal_fn(dq, dq_0)
         assert torch.equal(dk, dk_0)
         assert torch.equal(dv, dv_0)
-
-@pytest.mark.parametrize('dtype', ([torch.float16] if is_sm75 else [torch.float16, torch.bfloat16]))
-# @pytest.mark.parametrize('dtype', [torch.float16])
-@pytest.mark.parametrize('causal', [False, True])
-# @pytest.mark.parametrize('causal', [False])
-@pytest.mark.parametrize('d', [128, 80, 64, 40, 32, 16])
-# @pytest.mark.parametrize('d', [64])
-@pytest.mark.parametrize('seqlen', [97, 128, 200, 256, 257, 384, 512, 768, 1024, 1025, 2048])
-# @pytest.mark.parametrize('seqlen', [128])
-@pytest.mark.parametrize('dropout_p', [0.0, 0.17])
-# @pytest.mark.parametrize('dropout_p', [0.0])
-def test_l2attn(seqlen, d, dropout_p, causal, dtype):
-    if d > 64 or seqlen >= 2048 and torch.cuda.get_device_properties('cuda').total_memory <= 16 * 2**30:
-        pytest.skip()  # Reference implementation OOM
-    device = 'cuda'
-    # if dtype == torch.float16:
-    #     rtol, atol = (1e-3, 3e-4) if not causal else (1e-3, 1e-3)
-    # else:  # torch.bfloat16
-    #     rtol, atol = (3e-3, 3e-3) if not causal else (1e-3, 1e-3)
-    # set seed
-    torch.random.manual_seed(0)
-    # Set smaller batch size so it would trigger num_splits > 1
-    batch_size = 8
-    nheads = 4
-    x = torch.randn(batch_size, seqlen, nheads * d, device=device, dtype=dtype, requires_grad=True)
-    Wqkv = torch.nn.Linear(nheads * d, 3 * nheads * d, device=device, dtype=dtype)
-
-    key_padding_mask = generate_random_padding_mask(seqlen, batch_size, device, mode='random')
-    # key_padding_mask = generate_random_padding_mask(seqlen, batch_size, device, mode='full')
-
-    qkv_unpad, cu_seqlens, max_seqlen, qkv, output_pad_fn, dqkv_pad_fn = generate_qkv(
-        x, Wqkv, nheads, key_padding_mask, key_padding_mask, qkvpacked=True
-    )
-
-    output_unpad, sm_lse, S_dmask = l2attn_unpadded_qkvpacked_func(
-        qkv_unpad, cu_seqlens, max_seqlen, dropout_p, return_attn_probs=True, causal=causal
-    )
-    output = output_pad_fn(output_unpad)
-    S_dmask_converted = convert_flash_attn_S_to_softmax(
-        S_dmask, key_padding_mask, key_padding_mask, d, dropout_p > 0.0, causal=causal
-    )
-    dropout_mask = S_dmask_converted >= 0
-    attn_unnorm = S_dmask_converted.abs()
-    attn = normalize_l2attn_S(attn_unnorm, qkv[:, :, 0], qkv[:, :, 1], qkv[:, :, 2],
-                                  key_padding_mask, key_padding_mask, dropout_p > 0.0, causal=causal)
-    dropout_fraction = get_dropout_fraction(dropout_mask, key_padding_mask, key_padding_mask,
-                                            causal=causal).item()
-
-    output_ref, attn_ref = l2attention_qkvpacked_ref(qkv, key_padding_mask, dropout_p, dropout_mask,
-                                                   causal=causal)
-    output_pt, attn_pt = l2attention_qkvpacked_ref(qkv, key_padding_mask, dropout_p, dropout_mask,
-                                                 causal=causal, upcast=False, reorder_ops=True)
-    print(f'Actual dropout fraction: {dropout_fraction}')
-    print(f'Output max diff: {(output - output_ref).abs().max().item()}')
-    print(f'Output mean diff: {(output - output_ref).abs().mean().item()}')
-    print(f'Pytorch max diff: {(output_pt - output_ref).abs().max().item()}')
-    print(f'Pytorch mean diff: {(output_pt - output_ref).abs().mean().item()}')
-    print(f'Attention max diff: {(attn - attn_ref).abs().max().item()}')
-    print(f'Attention Pytorch max diff: {(attn_pt - attn_ref).abs().max().item()}')
-
-    if is_sm80 or d <= 64:  # Only run backward for d=128 on A100
-        g = torch.randn_like(output)
-        dqkv_unpad, = torch.autograd.grad(output, qkv_unpad, g)
-        dqkv = dqkv_pad_fn(dqkv_unpad)
-        dqkv_ref, = torch.autograd.grad(output_ref, qkv, g)
-        dqkv_pt, = torch.autograd.grad(output_pt, qkv, g)
-        print(f'dQ max diff: {(dqkv[:, :, 0] - dqkv_ref[:, :, 0]).abs().max().item()}')
-        print(f'dK max diff: {(dqkv[:, :, 1] - dqkv_ref[:, :, 1]).abs().max().item()}')
-        print(f'dV max diff: {(dqkv[:, :, 2] - dqkv_ref[:, :, 2]).abs().max().item()}')
-        print(f'dQKV mean diff: {(dqkv - dqkv_ref).abs().mean().item()}')
-        print(f'dQ Pytorch max diff: {(dqkv_pt[:, :, 0] - dqkv_ref[:, :, 0]).abs().max().item()}')
-        print(f'dK Pytorch max diff: {(dqkv_pt[:, :, 1] - dqkv_ref[:, :, 1]).abs().max().item()}')
-        print(f'dV Pytorch max diff: {(dqkv_pt[:, :, 2] - dqkv_ref[:, :, 2]).abs().max().item()}')
-        print(f'dQKV Pytorch mean diff: {(dqkv_pt - dqkv_ref).abs().mean().item()}')
-
-    # Check that FlashAttention's numerical error is at most twice the numerical error
-    # of a Pytorch implementation.
-    assert (output - output_ref).abs().max().item() <= 2 * (output_pt - output_ref).abs().max().item()
-    # assert torch.allclose(output, output_ref, rtol=rtol, atol=atol)
-    assert (attn - attn_ref).abs().max().item() <= 2 * (attn_pt - attn_ref).abs().max().item()
-    # assert torch.allclose(attn, attn_ref, rtol=rtol, atol=atol)
-    if dropout_p == 0.0:
-        assert dropout_mask.all()
-    else:
-        assert 0.98 <= dropout_fraction / dropout_p <= 1.02
-
-    if is_sm80 or d <= 64:  # Only run backward for d=128 on A100
-        # Error for dK and dV could be a bit higher if we're splitting along seqlen_q dimension
-        assert (dqkv - dqkv_ref).abs().max().item() <= 4 * (dqkv_pt - dqkv_ref).abs().max().item()
-        # assert torch.allclose(dqkv, dqkv_ref, rtol=rtol, atol=atol)

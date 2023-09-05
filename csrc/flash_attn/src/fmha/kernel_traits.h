@@ -30,8 +30,7 @@
 #pragma once
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////
-// fwd:<256, 64, 16, 1, 4, 0x08u>
-// bwd:<128, 64, 16, 1, 8, 0x08u>
+
 template<int S, int D, int STEP, int WARPS_M, int WARPS_N, uint32_t FLAGS = 0x08u, typename elem_type_=__half>
 struct FMHA_kernel_traits {
 
@@ -41,11 +40,11 @@ struct FMHA_kernel_traits {
     using Cta_tile_o = fmha::Cta_tile_extd<STEP, D, S, WARPS_M, 1, WARPS_N>;
 
     // Do we use one buffer for K and V.
-    static constexpr bool SHARE_SMEM_FOR_K_AND_V = (FLAGS & 0x08u) != 0u;  // fwd:true bwd:false
+    static constexpr bool SHARE_SMEM_FOR_K_AND_V = (FLAGS & 0x08u) != 0u;
     // Do we keep K in registers.
-    static constexpr bool K_IN_REGS = (FLAGS & 0x10u) == 0u;  // fwd:true bwd:true
+    static constexpr bool K_IN_REGS = (FLAGS & 0x10u) == 0u;
     // Do we keep V in registers.
-    static constexpr bool V_IN_REGS = (FLAGS & 0x100u) == 0u;  // fwd:true bwd:false
+    static constexpr bool V_IN_REGS = (FLAGS & 0x100u) == 0u;
 
     // The global memory tile to load Q.
     using Gmem_tile_q = fmha::Gmem_tile_qkv<Cta_tile_p, fmha::BITS_PER_ELEMENT_A, STEP, D>;

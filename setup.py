@@ -115,46 +115,52 @@ if int(bare_metal_major) < 11:
 cc_flag.append("-gencode")
 cc_flag.append("arch=compute_80,code=sm_80")
 
-# subprocess.run(["git", "submodule", "update", "--init", "csrc/flash_attn/cutlass"])
-# ext_modules.append(
-#     CUDAExtension(
-#         name="flash_attn_cuda",
-#         sources=[
-#             "csrc/flash_attn/fmha_api.cpp",
-#             "csrc/flash_attn/src/fmha_fwd_hdim32.cu",
-#             "csrc/flash_attn/src/fmha_fwd_hdim64.cu",
-#             "csrc/flash_attn/src/fmha_fwd_hdim128.cu",
-#             "csrc/flash_attn/src/fmha_bwd_hdim32.cu",
-#             "csrc/flash_attn/src/fmha_bwd_hdim64.cu",
-#             "csrc/flash_attn/src/fmha_bwd_hdim128.cu",
-#             "csrc/flash_attn/src/fmha_block_fprop_fp16_kernel.sm80.cu",
-#             "csrc/flash_attn/src/fmha_block_dgrad_fp16_kernel_loop.sm80.cu",
-#         ],
-#         extra_compile_args={
-#             "cxx": ["-O3", "-std=c++17"] + generator_flag,
-#             "nvcc": append_nvcc_threads(
-#                 [
-#                     "-O3",
-#                     "-std=c++17",
-#                     "-U__CUDA_NO_HALF_OPERATORS__",
-#                     "-U__CUDA_NO_HALF_CONVERSIONS__",
-#                     "--expt-relaxed-constexpr",
-#                     "--expt-extended-lambda",
-#                     "--use_fast_math",
-#                     "--ptxas-options=-v",
-#                     "-lineinfo"
-#                 ]
-#                 + generator_flag
-#                 + cc_flag
-#             ),
-#         },
-#         include_dirs=[
-#             Path(this_dir) / 'csrc' / 'flash_attn',
-#             Path(this_dir) / 'csrc' / 'flash_attn' / 'src',
-#             Path(this_dir) / 'csrc' / 'flash_attn' / 'cutlass' / 'include',
-#         ],
-#     )
-# )
+subprocess.run(["git", "submodule", "update", "--init", "csrc/flash_attn/cutlass"])
+ext_modules.append(
+    CUDAExtension(
+        name="flash_attn_cuda",
+        sources=[
+            "csrc/flash_attn/fmha_api.cpp",
+            "csrc/flash_attn/src/fmha_fwd_hdim32.cu",
+            "csrc/flash_attn/src/fmha_fwd_hdim64.cu",
+            "csrc/flash_attn/src/fmha_fwd_hdim128.cu",
+            "csrc/flash_attn/src/fmha_bwd_hdim32.cu",
+            "csrc/flash_attn/src/fmha_bwd_hdim64.cu",
+            "csrc/flash_attn/src/fmha_bwd_hdim128.cu",
+            "csrc/flash_attn/src/fmha_block_fprop_fp16_kernel.sm80.cu",
+            "csrc/flash_attn/src/fmha_block_dgrad_fp16_kernel_loop.sm80.cu",
+            "csrc/flash_attn/src/l2attn_fwd_hdim32.cu",
+            "csrc/flash_attn/src/l2attn_fwd_hdim64.cu",
+            "csrc/flash_attn/src/l2attn_fwd_hdim128.cu",
+            "csrc/flash_attn/src/l2attn_bwd_hdim32.cu",
+            "csrc/flash_attn/src/l2attn_bwd_hdim64.cu",
+            "csrc/flash_attn/src/l2attn_bwd_hdim128.cu"
+        ],
+        extra_compile_args={
+            "cxx": ["-O3", "-std=c++17"] + generator_flag,
+            "nvcc": append_nvcc_threads(
+                [
+                    "-O3",
+                    "-std=c++17",
+                    "-U__CUDA_NO_HALF_OPERATORS__",
+                    "-U__CUDA_NO_HALF_CONVERSIONS__",
+                    "--expt-relaxed-constexpr",
+                    "--expt-extended-lambda",
+                    "--use_fast_math",
+                    "--ptxas-options=-v",
+                    "-lineinfo"
+                ]
+                + generator_flag
+                + cc_flag
+            ),
+        },
+        include_dirs=[
+            Path(this_dir) / 'csrc' / 'flash_attn',
+            Path(this_dir) / 'csrc' / 'flash_attn' / 'src',
+            Path(this_dir) / 'csrc' / 'flash_attn' / 'cutlass' / 'include',
+        ],
+    )
+)
 
 # layer_norm
 sub_dir = Path(this_dir) / 'csrc' / 'layer_norm'
