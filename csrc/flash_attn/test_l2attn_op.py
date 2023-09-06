@@ -116,7 +116,9 @@ class TestL2Attn(unittest.TestCase):
         labels = torch.randn_like(output_ref.float())
         diff = output_ref.float() - labels
         l = (diff * diff).sum() / b
+        # start()
         l.backward()
+        # end()
 
         dout = output_ref.grad.clone().detach().view(b*s, h, d).contiguous()
 
@@ -159,6 +161,9 @@ class TestL2Attn(unittest.TestCase):
         dim_list = [32, 64, 128]
         seq_list = [128, 256, 512, 1024, 2048, 4096]
         batch_list = [4, 8, 16]
+        # dim_list = [64]
+        # seq_list = [512]
+        # batch_list = [4]
         for d in dim_list:
             for s in seq_list:
                 for b in batch_list:
