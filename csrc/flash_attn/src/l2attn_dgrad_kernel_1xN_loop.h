@@ -6,8 +6,7 @@
 #include "fmha_kernel.h"
 #include <fmha/kernel_traits.h>
 #include <fmha/gemm.h>
-#include "gemm_q_k.h"
-#include "l2dist_q_k.h"
+#include "l2dist_q_k_v1.h"
 #include "l2dist_dq_dk.h"
 
 namespace fmha {
@@ -205,7 +204,7 @@ inline __device__ void compute_dq_dk_dv_1xN_one_iter(const Params &params, Prng 
 
     // using Gemm1 = Gemm_Q_K<Kernel_traits, Kernel_traits::K_IN_REGS>;
     // using Gemm1 = Gemm_Q_K<Kernel_traits, /*K-in_regs=*/false, elem_type>;
-    using L2Dist = L2Dist_Q_K<Kernel_traits, elem_type>;
+    using L2Dist = L2Dist_Q_K_V1<Kernel_traits, elem_type>;
     using L2DistGrad = L2Dist_dQ_dK<Kernel_traits, elem_type>;
 
     using Softmax = fmha::Softmax<Cta_tile_p, Kernel_traits>;
@@ -466,7 +465,7 @@ inline __device__ void compute_dq_dk_dv_1xN_one_iter(const Params &params, Prng 
 
         // Do this part of P^T = (Q * K^T)^T.
         // gemm_q_k(acc_p);
-        gemm_q_k(acc_p, tidx, l);  // TODO: 验证结果是否正确
+        gemm_q_k.cal_l2(acc_p, tidx, l);  // TODO: 验证结果是否正确
 
         // for (int mi = 0; mi < Mma_tile_p::MMAS_M; ++mi) {
         //     for (int ni = 0; ni < Mma_tile_p::MMAS_N; ++ni) {
@@ -704,7 +703,7 @@ inline __device__ void compute_dq_dk_dv_1xN_one_iter(const Params &params, Prng 
         fmha::Fragment_accumulator acc_dq[Mma_tile_dq::MMAS_M][Mma_tile_dq::MMAS_N];
         fmha::Clear_accumulator<typename fmha::Accumulator_type, Cta_tile_dq::WARPS_K>::apply(acc_dq);
 
-        // // Do this part of dQ = dS * K
+        // // Do this part of dQ = dP * K
         // #pragma unroll
         // for( int ki = 1; ki < Mma_tile_dq::MMAS_K; ++ki ) {
         //     // Trigger the load from shared memory for the next series of Q values.

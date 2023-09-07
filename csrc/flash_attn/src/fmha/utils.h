@@ -264,6 +264,14 @@ static inline __device__ uint32_t hadd2(uint32_t a, uint32_t b) {
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////
 
+static inline __device__ uint32_t hsub2(uint32_t a, uint32_t b) {
+    uint32_t c;
+    asm volatile("sub.f16x2 %0, %1, %2;\n" : "=r"(c) : "r"(a), "r"(b));
+    return c;
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////
+
 static inline __device__ uint32_t hmin2(uint32_t a, uint32_t b) {
     uint32_t c;
     asm volatile("min.f16x2 %0, %1, %2;" : "=r"(c) : "r"(a), "r"(b));
@@ -310,6 +318,12 @@ static inline __device__ uint4 hmul8(uint32_t a, uint4 b) {
     c.z = hmul2(a, b.z);
     c.w = hmul2(a, b.w);
     return c;
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////
+
+static inline __device__ uint32_t hsquare2(const uint32_t a) {
+    return hmul2(a, a);
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////

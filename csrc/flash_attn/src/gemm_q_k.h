@@ -109,7 +109,7 @@ struct Gemm_Q_K : public Gemm_Q_K_base<Kernel_traits> {
     }
 
     template<typename Acc, int M, int N>
-    __device__ inline void operator()(Acc (&acc_p)[M][N]){
+    __device__ inline void operator()(Acc (&acc_p)[M][N], int tidx=-1, int loop_step_idx=-1, int l=-1){
         // Do this part of P^T = (Q * K^T)^T.
         #pragma unroll
         for( int ki = 1; ki < Mma_tile_p::MMAS_K; ++ki ) {
@@ -169,7 +169,7 @@ struct Gemm_Q_K<Kernel_traits, false, elem_type_> : public Gemm_Q_K_base<Kernel_
     }
 
     template<typename Acc, int M, int N>
-    __device__ inline void operator()(Acc (&acc_p)[M][N]){
+    __device__ inline void operator()(Acc (&acc_p)[M][N], int tidx=-1, int loop_step_idx=-1, int l=-1){
         // Do this part of P^T = (Q * K^T)^T.
         #pragma unroll
         for( int ki = 1; ki < Mma_tile_p::MMAS_K; ++ki ) {
@@ -189,10 +189,31 @@ struct Gemm_Q_K<Kernel_traits, false, elem_type_> : public Gemm_Q_K_base<Kernel_
     __device__ inline void reload_k(){
         Base::smem_k.load(frag_k[0], 0);
     }
+private:
+    __device__ inline uint16_t sum_of_square(const uint32_t a, const uint32_t b) {
+        uint32_t square0 = fmha::hsquare2(a);
+        uint32_t square1 = fmha::hsquare2(b);
+        uint32_t sum_temp = fmha::hadd2(square0, square1);
+        uint16_t *sum_temp_u16 = (uint16_t *)(&sum_temp);
+        return fmha::hadd(sum_temp_u16[0], sum_temp_u16[1]);
+    }
+
+    __device__ inline void reduce_sum_in_line(uint16_t &sum_line) {
+        sum_line = fmha::hadd(sum_line, __shfl_xor_sync(0xffffffff, sum_line, 2, 4));
+        sum_line = fmha::hadd(sum_line, __shfl_xor_sync(0xffffffff, sum_line, 1, 4));
+    }
+
+    __device__ inline void gather_sum_k(uint16_t (&sum_k_line_all)[Mma_tile_p::N_PER_MMA/*16*/], uint16_t sum_k_line0, uint16_t sum_k_line1) {
+        #pragma unroll
+        for (int j = 0; j < Mma_tile_p::N_PER_MMA/*16*/ / 2; ++j) {
+            sum_k_line_all[j] = __shfl_sync(0xffffffff, sum_k_line0, j * 4);
+            sum_k_line_all[j + 8] = __shfl_sync(0xffffffff, sum_k_line1, j * 4);
+        }
+    }
 };
 
 template<typename Kernel_traits>
-constexpr size_t get_dynamic_smem_size(){
+static constexpr size_t get_dynamic_smem_size(){
     return Gemm_Q_K<Kernel_traits, Kernel_traits::K_IN_REGS>::SMEM_BYTES;
 }
 
