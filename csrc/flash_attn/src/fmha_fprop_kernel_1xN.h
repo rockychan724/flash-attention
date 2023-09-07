@@ -251,7 +251,7 @@ inline __device__ void device_1xN_(const Params &params, const int bidb, const i
         fmha::Clear_accumulator<typename fmha::Accumulator_type, Cta_tile_p::WARPS_K>::apply(acc_p);
 
         // Do this part of P = Q * K^T.
-        gemm_q_k(acc_p);
+        gemm_q_k(acc_p, tidx, loop_step_idx, l);
 
         // if ((threadIdx.x == 0) && (blockIdx.x == 0) && (blockIdx.y == 0) && (l == 0))  {
         //     printf("acc_p=%.6f, %.6f\n", acc_p[0][0].elt(0), acc_p[0][0].elt(1));

@@ -144,7 +144,7 @@ struct L2Dist_dQ_dK {
                      * 
                      * 
                      * ref: https://docs.nvidia.com/cuda/parallel-thread-execution/index.html#matrix-fragments-for-mma-m16n8k16-with-floating-point-type
-                     * for 0 <= di < 8:
+                     * for 0 <= ri < 8:
                      * ri=0: row = lane/4,      col = lane%4*2
                      * ri=1: row = lane/4,      col = lane%4*2 + 1
                      * ri=2: row = lane/4 + 8,  col = lane%4*2
@@ -229,7 +229,7 @@ struct L2Dist_dQ_dK {
                      * dK_{jt} = \sum_{i=0}^{15} \frac{Q_{it}-K_{jt}}{P_{ij}}*dP_{ij}, i \in [0,16), t \in [0,64), j \in [0,256)
                      * 
                      * ref: https://docs.nvidia.com/cuda/parallel-thread-execution/index.html#matrix-fragments-for-mma-m16n8k16-with-floating-point-type
-                     * for 0 <= di < 8:
+                     * for 0 <= ri < 8:
                      * ri=0: row = lane/4,      col = lane%4*2
                      * ri=1: row = lane/4,      col = lane%4*2 + 1
                      * ri=2: row = lane/4 + 8,  col = lane%4*2
