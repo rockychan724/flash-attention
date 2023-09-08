@@ -102,12 +102,12 @@ struct L2Dist_Q_K_V2 : public L2Dist_Q_K_base<Kernel_traits> {
 
     __device__ inline L2Dist_Q_K_V2(char * smem_, const int tidx) 
         : Base(smem_, smem_ + Smem_tile_q::BYTES_PER_TILE, tidx) {
-        if (blockIdx.x==0 && blockIdx.y==0 && blockIdx.z==0 && tidx==0) {
-            printf("*** smem size: Q=%dKB, K/V=%dKB, O=%dKB, S=%dB, total=%dKB\n", 
-                Smem_tile_q::BYTES_PER_TILE/1024, (SHARE_SMEM_FOR_K_AND_V ? 1 : 2) * Smem_tile_k::BYTES_PER_TILE / 1024,
-                Smem_tile_o::BYTES_PER_TILE/1024, Base::SMEM_BYTES_SOFTMAX, SMEM_BYTES/1024
-            );
-        }
+        // if (blockIdx.x==0 && blockIdx.y==0 && blockIdx.z==0 && tidx==0) {
+        //     printf("*** smem size: Q=%dKB, K/V=%dKB, O=%dKB, S=%dB, total=%dKB\n", 
+        //         Smem_tile_q::BYTES_PER_TILE/1024, (SHARE_SMEM_FOR_K_AND_V ? 1 : 2) * Smem_tile_k::BYTES_PER_TILE / 1024,
+        //         Smem_tile_o::BYTES_PER_TILE/1024, Base::SMEM_BYTES_SOFTMAX, SMEM_BYTES/1024
+        //     );
+        // }
     }
 
     __device__ inline void load_k(){
