@@ -18,7 +18,7 @@ except (ImportError, AttributeError):  # Older version of Triton doesn't have tl
 
 
 is_sm75 = torch.cuda.get_device_capability('cuda') == (7, 5)
-is_sm80 = torch.cuda.get_device_capability('cuda') == (8, 0)
+is_sm80 = torch.cuda.get_device_capability('cuda')[0] == 8 and torch.cuda.get_device_capability('cuda')[1] >= 0
 
 
 def generate_random_padding_mask(max_seqlen, batch_size, device, mode='random'):
