@@ -503,6 +503,18 @@ struct Smem_tile_row_a : public Smem_tile_without_skews<Cta_tile,
         }
     }
 
+    // Load one element in no Swizzle mode from shared memory.
+    inline __device__ uint16_t load_Qit(int i, int t) {
+        int smem_write_row = i;
+        int smem_write_xor = smem_write_row % Base::ROWS_PER_XOR_PATTERN * Base::COLS_PER_XOR_PATTERN;
+        int smem_write_col = t * sizeof(uint16_t) / Base::BYTES_PER_STS;
+        smem_write_col = smem_write_col ^ smem_write_xor;
+        int offset = smem_write_row * Base::BYTES_PER_ROW + smem_write_col * BYTES_PER_STS + t * sizeof(uint16_t) % Base::BYTES_PER_STS;
+        uint16_t q_it;
+        fmha::lds(q_it, this->smem_ + offset);
+        return q_it;
+    }
+
     // Reset the read offset.
     inline __device__ void reset_read_offset() {
         // The number of MMAs in the K dimension.

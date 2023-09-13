@@ -38,7 +38,7 @@ namespace fmha {
 ////////////////////////////////////////////////////////////////////////////////////////////////////
 
 template<typename Kernel_traits, typename elem_type_=__half>
-struct L2Dist_dQ_dK {
+struct L2Dist_dQ_dK_V1 {
     // using elem_type = elem_type_;
     using elem_type = __half;
     
@@ -94,7 +94,7 @@ struct L2Dist_dQ_dK {
 
     ///////////////////////////////////////////////////
 
-    __device__ inline L2Dist_dQ_dK(char *smem_q_ptr, char *smem_k_ptr, char *smem_p_ptr, char *smem_dp_ptr, const int tidx) {
+    __device__ inline L2Dist_dQ_dK_V1(char *smem_q_ptr, char *smem_k_ptr, char *smem_p_ptr, char *smem_dp_ptr, const int tidx) {
         smem_q_ptr_ = (elem_type *)smem_q_ptr;
         smem_k_ptr_ = (elem_type *)smem_k_ptr;
         smem_p_ptr_ = (elem_type *)smem_p_ptr;
