@@ -435,6 +435,9 @@ struct Smem_tile_row_a : public Smem_tile_without_skews<Cta_tile,
     // The size of a single LDS in bytes.
     enum { BYTES_PER_LDS = 16 };
 
+    // Elements each line in tile really
+    static constexpr int N = Cta_tile::K;
+
     // Ctor.
     inline __device__ Smem_tile_row_a(void *smem, int tidx) : Base(smem, tidx) {
 
@@ -505,11 +508,13 @@ struct Smem_tile_row_a : public Smem_tile_without_skews<Cta_tile,
 
     // Load one element in no Swizzle mode from shared memory.
     inline __device__ uint16_t load_Qit(int i, int t) {
-        int smem_write_row = i;
+        // get tidx when writting data from global memory to shared memory
+        int tidx_when_writting = (i * N + t) * (fmha::BITS_PER_ELEMENT_A / 8) / Base::BYTES_PER_STS;
+        int tail_bytes = (i * N + t) * (fmha::BITS_PER_ELEMENT_A / 8) % Base::BYTES_PER_STS;
+        int smem_write_row = tidx_when_writting / Base::THREADS_PER_ROW;
         int smem_write_xor = smem_write_row % Base::ROWS_PER_XOR_PATTERN * Base::COLS_PER_XOR_PATTERN;
-        int smem_write_col = t * sizeof(uint16_t) / Base::BYTES_PER_STS;
-        smem_write_col = smem_write_col ^ smem_write_xor;
-        int offset = smem_write_row * Base::BYTES_PER_ROW + smem_write_col * BYTES_PER_STS + t * sizeof(uint16_t) % Base::BYTES_PER_STS;
+        int smem_write_col = (tidx_when_writting % Base::THREADS_PER_ROW) ^ smem_write_xor;
+        int offset = smem_write_row * Base::BYTES_PER_ROW + smem_write_col * Base::BYTES_PER_STS + tail_bytes;
         uint16_t q_it;
         fmha::lds(q_it, this->smem_ + offset);
         return q_it;

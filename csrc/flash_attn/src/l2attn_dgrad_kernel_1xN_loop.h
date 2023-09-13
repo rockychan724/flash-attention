@@ -471,9 +471,6 @@ inline __device__ void compute_dq_dk_dv_1xN_one_iter(const Params &params, Prng 
 
         // for (int mi = 0; mi < Mma_tile_p::MMAS_M; ++mi) {
         //     for (int ni = 0; ni < Mma_tile_p::MMAS_N; ++ni) {
-        //         // for (int ri = 0; ri < 8; ++ri) {
-        //         //     acc_p[mi][ni].elt(ri) = lane * 10.0f + ri + 1.0f;
-        //         // }
         //         if (blockIdx.x==0 && blockIdx.y==0 && blockIdx.z==0 && loop_step_idx==0 && l==0) {
         //             printf("*** tidx= %d acc_p[%d][%d]={%f,%f,%f,%f,%f,%f,%f,%f}\n", tidx, mi, ni,
         //                 acc_p[mi][ni].elt(0),acc_p[mi][ni].elt(1),acc_p[mi][ni].elt(2),acc_p[mi][ni].elt(3),
