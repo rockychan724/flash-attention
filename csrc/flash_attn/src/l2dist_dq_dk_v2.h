@@ -50,14 +50,17 @@ struct L2Dist_dQ_dK_V2 {
 
     using Cta_tile_p = typename Kernel_traits::Cta_tile_p;
     using Cta_tile_dq = typename Kernel_traits::Cta_tile_o;
-    using Cta_tile_dk =
+    using Cta_tile_dkv =
         fmha::Cta_tile_extd<Cta_tile_p::N, Cta_tile_p::K, Cta_tile_p::M, Cta_tile_p::WARPS_N, 1, Cta_tile_p::WARPS_M>;
-    static_assert(Cta_tile_dk::M == 512 ||  Cta_tile_dk::M == 256 || Cta_tile_dk::M == 128);
-    static_assert(Cta_tile_dk::N == 16 || Cta_tile_dk::N == 32 || Cta_tile_dk::N == 64 || Cta_tile_dk::N == 128);
-    static_assert(Cta_tile_dk::K == 16);
+
+    static_assert(Cta_tile_dkv::M == 512 ||  Cta_tile_dkv::M == 256 || Cta_tile_dkv::M == 128);
+    static_assert(Cta_tile_dkv::N == 16 || Cta_tile_dkv::N == 32 || Cta_tile_dkv::N == 64 || Cta_tile_dkv::N == 128);
+    static_assert(Cta_tile_dkv::K == 16);
+
+    using Smem_tile_qt = fmha::Smem_tile_b<Cta_tile_dkv, fmha::Row, Kernel_traits::Gmem_tile_q::BYTES_PER_LDG, 2>;
 
     using Mma_tile_dq = fmha::Hmma_tile<Cta_tile_dq>;
-    using Mma_tile_dk = fmha::Hmma_tile<Cta_tile_dk>;
+    using Mma_tile_dkv = fmha::Hmma_tile<Cta_tile_dkv>;
 
     static constexpr int WARP_SIZE = Cta_tile_dq::THREADS_PER_WARP;  // 32
 
@@ -68,6 +71,12 @@ struct L2Dist_dQ_dK_V2 {
         int warp = tidx / WARP_SIZE;
         int lane = tidx % WARP_SIZE;
 
+        // for Q
+        int warp_mi = (warp / Cta_tile_dq::WARPS_K) / Cta_tile_dq::WARPS_N;  // 0
+        int warp_ni = warp % Cta_tile_dq::WARPS_N;  // 0
+
+        assert(warp_mi == 0 && warp_ni == 0);
+
         #pragma unroll
         for( int ki = 1; ki <= Mma_tile_dq::MMAS_K; ++ki ) {
             // Trigger the load from shared memory for the next series of Q values.
@@ -75,7 +84,7 @@ struct L2Dist_dQ_dK_V2 {
                 smem_kt.load(frag_kt[ki & 1], ki);
             // Do the math for the values already in registers.
             fmha::Fragment_accumulator acc_temp[Mma_tile_dq::MMAS_M][Mma_tile_dq::MMAS_N];
-            fmha::Clear_accumulator<typename fmha::Accumulator_type, Cta_tile_p::WARPS_K>::apply(acc_temp);
+            fmha::Clear_accumulator<typename fmha::Accumulator_type, Cta_tile_dq::WARPS_K>::apply(acc_temp);
             fmha::gemm_cl<elem_type>(acc_temp, frag_p[ki - 1], frag_kt[(ki - 1) & 1]);
             #pragma unroll
             for (int mi = 0; mi < Mma_tile_dq::MMAS_M; ++mi) {
@@ -87,8 +96,8 @@ struct L2Dist_dQ_dK_V2 {
 
                 #pragma unroll
                 for (int ni = 0; ni < Mma_tile_dq::MMAS_N; ++ni) {
-                    int q_warp_offset_row = mi * Mma_tile_dq::M_PER_MMA/*16*/;
-                    int q_warp_offset_col = ni * Mma_tile_dq::N_PER_MMA/*16*/;
+                    int q_warp_offset_row = mi * Mma_tile_dq::M_PER_MMA_PER_CTA/*16*/ + warp_mi * Mma_tile_dq::M_PER_MMA/*16*/;
+                    int q_warp_offset_col = ni * Mma_tile_dq::N_PER_MMA_PER_CTA/*16*/ + warp_ni * Mma_tile_dq::N_PER_MMA/*16*/;
                     /**
                      * Do 
                      * ref: https://docs.nvidia.com/cuda/parallel-thread-execution/index.html#matrix-fragments-for-mma-m16n8k16-with-floating-point-type
@@ -108,7 +117,7 @@ struct L2Dist_dQ_dK_V2 {
                         int col_in_warp = lane % 4 * 2 + 2 * (ri & 0x4) + (ri & 0x1);
                         int row_in_block = q_warp_offset_row + row_in_warp;
                         int col_in_block = q_warp_offset_col + col_in_warp;
-                        uint16_t q_it = smem_q.load_Qit(row_in_block, col_in_block);  // get q_it
+                        uint16_t q_it = smem_q.load_without_swizzle(row_in_block, col_in_block);  // get q_it
                         uint16_t dPdivP_sum_i = row_in_warp < 8 ? sum_p_line0 : sum_p_line1; // smem_rowsum_dPdivP_[i];  // get rowsum(P')[i]
                         float dq_in_one_warp = fmha::half_to_float(fmha::hmul(q_it, dPdivP_sum_i)) - acc_temp[mi][ni].elt(ri);
                         acc_dq[mi][ni].elt(ri) += dq_in_one_warp;
@@ -137,6 +146,94 @@ struct L2Dist_dQ_dK_V2 {
             //     for (int ni = 0; ni < Mma_tile_dq::MMAS_N; ++ni) {
             //         half *temp = (half *)(&frag_kt[(ki - 1)&1][ni].reg(0));
             //         printf("*** tidx= %d l= %d frag_kt[%d][%d]={%f,%f,%f,%f,%f,%f,%f,%f}\n", tidx, l, ki-1, ni,
+            //             to_float(temp[0]),to_float(temp[1]),to_float(temp[2]),to_float(temp[3]),
+            //             to_float(temp[4]),to_float(temp[5]),to_float(temp[6]),to_float(temp[7])
+            //         );
+            //     }
+            // }
+        }
+    }
+
+    template<typename Acc, typename Fragment_a, typename Fragment_b, int M, int N, int K>
+    __device__ inline void cal_dk(Acc (&acc_dk)[M][N], const Fragment_a (&frag_dpt)[K][M], Fragment_b (&frag_qt)[2][N], 
+                        Smem_tile_qt &smem_qt, Smem_tile_k &smem_k, int tidx, int loop_step_idx, int l) {
+        // Do this part of dK = (Q-K)*dP/P.
+        int warp = tidx / WARP_SIZE;
+        int lane = tidx % WARP_SIZE;
+
+        // for K
+        int warp_mi = warp / Cta_tile_dkv::WARPS_N;  // 0-7
+        int warp_ni = warp % Cta_tile_dkv::WARPS_N;  // 0
+
+        #pragma unroll
+        for( int ki = 1; ki <= Mma_tile_dkv::MMAS_K; ++ki ) {
+            // Trigger the load from shared memory for the next series of Q values.
+            if (ki < Mma_tile_dkv::MMAS_K)
+                smem_qt.load(frag_qt[ki & 1], ki);
+            // Do the math for the values already in registers.
+            fmha::Fragment_accumulator acc_temp[Mma_tile_dkv::MMAS_M][Mma_tile_dkv::MMAS_N];
+            fmha::Clear_accumulator<fmha::Accumulator_type, Cta_tile_dkv::WARPS_K>::apply(acc_temp);
+            fmha::gemm_cl<elem_type>(acc_temp, frag_dpt[(ki - 1)], frag_qt[(ki - 1) & 1]);
+            #pragma unroll
+            for (int mi = 0; mi < Mma_tile_dkv::MMAS_M; ++mi) {
+                uint16_t sum_dpt_line0 = sum_frag(frag_dpt[ki - 1][mi].reg(0), frag_dpt[ki - 1][mi].reg(2));
+                uint16_t sum_dpt_line1 = sum_frag(frag_dpt[ki - 1][mi].reg(1), frag_dpt[ki - 1][mi].reg(3));
+                // do reduce sum to get rowsum of dPdivP
+                reduce_sum_in_line(sum_dpt_line0);
+                reduce_sum_in_line(sum_dpt_line1);
+
+                #pragma unroll
+                for (int ni = 0; ni < Mma_tile_dkv::MMAS_N; ++ni) {
+                    int k_warp_offset_row = mi * Mma_tile_dkv::M_PER_MMA_PER_CTA/*128*/ + warp_mi * Mma_tile_dkv::M_PER_MMA/*16*/;
+                    int k_warp_offset_col = ni * Mma_tile_dkv::N_PER_MMA_PER_CTA/*16*/ + warp_ni * Mma_tile_dkv::N_PER_MMA/*16*/;
+                    /**
+                     * Do 
+                     * ref: https://docs.nvidia.com/cuda/parallel-thread-execution/index.html#matrix-fragments-for-mma-m16n8k16-with-floating-point-type
+                     * for 0 <= ri < 8:
+                     * ri=0: row = lane/4,      col = lane%4*2
+                     * ri=1: row = lane/4,      col = lane%4*2 + 1
+                     * ri=2: row = lane/4 + 8,  col = lane%4*2
+                     * ri=3: row = lane/4 + 8,  col = lane%4*2 + 1
+                     * ri=4: row = lane/4,      col = lane%4*2 + 8
+                     * ri=5: row = lane/4,      col = lane%4*2 + 8 + 1
+                     * ri=6: row = lane/4 + 8,  col = lane%4*2 + 8
+                     * ri=7: row = lane/4 + 8,  col = lane%4*2 + 8 + 1
+                    */
+                    #pragma unroll
+                    for (int ri = 0; ri < 8; ++ri) {
+                        int row_in_warp = (lane >> 2) + 4 * (ri & 0x2);
+                        int col_in_warp = lane % 4 * 2 + 2 * (ri & 0x4) + (ri & 0x1);
+                        int row_in_block = k_warp_offset_row + row_in_warp;
+                        int col_in_block = k_warp_offset_col + col_in_warp;
+                        uint16_t k_jt = smem_k.load_without_swizzle(row_in_block, col_in_block);  // get k_jt
+                        uint16_t dPdivP_sum_j = row_in_warp < 8 ? sum_dpt_line0 : sum_dpt_line1; // smem_rowsum_dPdivP_[i];  // get rowsum(P')[i]
+                        float dk_in_one_warp = fmha::half_to_float(fmha::hmul(k_jt, dPdivP_sum_j)) - acc_temp[mi][ni].elt(ri);
+                        acc_dk[mi][ni].elt(ri) += dk_in_one_warp;
+                        // if (blockIdx.x==0 && blockIdx.y==0 && blockIdx.z==0 && loop_step_idx==0 && l==0) {
+                        //     auto to_float = __half2float;
+                        //     printf("*** tidx= %d lane=%d ki=%d mi=%d ni=%d ri=%d warp_row=%d warp_col=%d k_jt[%d][%d]=%f, sumline={%f,%f} dk_in_one_warp=%f-%f=%f\n",
+                        //             tidx, lane, ki, mi, ni, ri, row_in_warp, col_in_warp,
+                        //             row_in_block, col_in_block, fmha::half_to_float(k_jt),
+                        //             fmha::half_to_float(sum_dpt_line0), fmha::half_to_float(sum_dpt_line1),
+                        //             acc_temp[mi][ni].elt(ri), fmha::half_to_float(fmha::hadd(k_jt, dPdivP_sum_j)), dk_in_one_warp
+                        //     );
+                        // }
+                    }
+                }
+            }
+
+            // if (blockIdx.x==0 && blockIdx.y==0 && blockIdx.z==0 && loop_step_idx==0 && l==0) {
+            //     auto to_float = __half2float;
+            //     for (int mi = 0; mi < Mma_tile_dkv::MMAS_M; ++mi) {
+            //         half *temp = (half *)(&frag_dpt[ki - 1][mi].reg(0));
+            //         printf("*** tidx= %d l= %d frag_dpt[%d][%d]={%f,%f,%f,%f,%f,%f,%f,%f}\n", tidx, l, ki-1, mi,
+            //             to_float(temp[0]),to_float(temp[1]),to_float(temp[2]),to_float(temp[3]),
+            //             to_float(temp[4]),to_float(temp[5]),to_float(temp[6]),to_float(temp[7])
+            //         );
+            //     }
+            //     for (int ni = 0; ni < Mma_tile_dkv::MMAS_N; ++ni) {
+            //         half *temp = (half *)(&frag_qt[(ki - 1)&1][ni].reg(0));
+            //         printf("*** tidx= %d l= %d frag_qt[%d][%d]={%f,%f,%f,%f,%f,%f,%f,%f}\n", tidx, l, ki-1, ni,
             //             to_float(temp[0]),to_float(temp[1]),to_float(temp[2]),to_float(temp[3]),
             //             to_float(temp[4]),to_float(temp[5]),to_float(temp[6]),to_float(temp[7])
             //         );

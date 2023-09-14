@@ -59,6 +59,8 @@ template<
 >
 struct Smem_tile_without_skews {
 
+    // The number of elements per row in tile without padding or packing
+    enum { N = N_ };
     // The size in bits of each element.
     enum { BITS_PER_ELEMENT = BITS_PER_ELEMENT_ };
     // The size in bytes of a single STS.
@@ -316,6 +318,20 @@ struct Smem_tile_without_skews {
         this->store(gmem_ptrs, tmp);
     }
 
+    // Load one element in no Swizzle mode from shared memory.
+    inline __device__ uint16_t load_without_swizzle(int i, int j) {
+        // get tidx when writting data from global memory to shared memory
+        int tidx_when_writting = (i * N + j) * (fmha::BITS_PER_ELEMENT_A / 8) / BYTES_PER_STS;
+        int tail_bytes = (i * N + j) * (fmha::BITS_PER_ELEMENT_A / 8) % BYTES_PER_STS;
+        int smem_write_row = tidx_when_writting / THREADS_PER_ROW;
+        int smem_write_xor = smem_write_row % ROWS_PER_XOR_PATTERN * COLS_PER_XOR_PATTERN;
+        int smem_write_col = (tidx_when_writting % THREADS_PER_ROW) ^ smem_write_xor;
+        int offset = smem_write_row * BYTES_PER_ROW + smem_write_col * BYTES_PER_STS + tail_bytes;
+        uint16_t dst_ij;
+        fmha::lds(dst_ij, this->smem_ + offset);
+        return dst_ij;
+    }
+
     // The shared memory pointer.
     const uint32_t smem_;
     // The read offset. Reserve 4 offsets if needed.
@@ -435,9 +451,6 @@ struct Smem_tile_row_a : public Smem_tile_without_skews<Cta_tile,
     // The size of a single LDS in bytes.
     enum { BYTES_PER_LDS = 16 };
 
-    // Elements each line in tile really
-    static constexpr int N = Cta_tile::K;
-
     // Ctor.
     inline __device__ Smem_tile_row_a(void *smem, int tidx) : Base(smem, tidx) {
 
@@ -504,20 +517,6 @@ struct Smem_tile_row_a : public Smem_tile_without_skews<Cta_tile,
         } else if( Mma_tile_with_padding::MMAS_K >=  2 ) {
             this->smem_read_offset_ ^=  1 * BYTES_PER_LDS * 2;
         }
-    }
-
-    // Load one element in no Swizzle mode from shared memory.
-    inline __device__ uint16_t load_Qit(int i, int t) {
-        // get tidx when writting data from global memory to shared memory
-        int tidx_when_writting = (i * N + t) * (fmha::BITS_PER_ELEMENT_A / 8) / Base::BYTES_PER_STS;
-        int tail_bytes = (i * N + t) * (fmha::BITS_PER_ELEMENT_A / 8) % Base::BYTES_PER_STS;
-        int smem_write_row = tidx_when_writting / Base::THREADS_PER_ROW;
-        int smem_write_xor = smem_write_row % Base::ROWS_PER_XOR_PATTERN * Base::COLS_PER_XOR_PATTERN;
-        int smem_write_col = (tidx_when_writting % Base::THREADS_PER_ROW) ^ smem_write_xor;
-        int offset = smem_write_row * Base::BYTES_PER_ROW + smem_write_col * Base::BYTES_PER_STS + tail_bytes;
-        uint16_t q_it;
-        fmha::lds(q_it, this->smem_ + offset);
-        return q_it;
     }
 
     // Reset the read offset.

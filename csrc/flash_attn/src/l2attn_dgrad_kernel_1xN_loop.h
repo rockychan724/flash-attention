@@ -972,21 +972,7 @@ inline __device__ void compute_dq_dk_dv_1xN_one_iter(const Params &params, Prng 
         static_assert(Mma_tile_dkv::MMAS_K == 1);
         smem_qt.load(frag_qt[0], 0);
 
-        #pragma unroll
-        for( int ki = 1; ki < Mma_tile_dkv::MMAS_K; ++ki ) {
-            // Trigger the load from shared memory for the next series of Q values.
-            smem_qt.load(frag_qt[ki & 1], ki);
-            // Do the math for the values already in registers.
-            fmha::gemm_cl<elem_type>(acc_dk, frag_dpt[(ki - 1)], frag_qt[(ki - 1) & 1]);
-        }
-
-        // Do the final stage of math.
-        {
-            int ki = Mma_tile_dkv::MMAS_K;
-            fmha::gemm_cl<elem_type>(acc_dk, frag_dpt[(ki - 1)], frag_qt[(ki - 1) & 1]);
-        }
-
-        // l2dist_dq_dk.cal_dk(acc_dk, tidx, loop_step_idx, l);
+        l2dist_dq_dk.cal_dk(acc_dk, frag_dpt, frag_qt, smem_qt, gemm_q_k.smem_k, tidx, loop_step_idx, l);
 
         // Make sure dQ is in shared memory.
         __syncthreads();
