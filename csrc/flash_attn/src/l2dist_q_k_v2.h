@@ -80,7 +80,7 @@ protected:
         return fmha::hadd(sum_temp_u16[0], sum_temp_u16[1]);
     }
 
-    __device__ inline uint32_t sum_of_square_float(const uint32_t a, const uint32_t b) {
+    __device__ inline float sum_of_square_float(const uint32_t a, const uint32_t b) {
         float2 a_f32 = fmha::half2_to_float2(a);
         float2 b_f32 = fmha::half2_to_float2(b);
         return a_f32.x * a_f32.x + a_f32.y * a_f32.y + b_f32.x * b_f32.x + b_f32.y * b_f32.y;
