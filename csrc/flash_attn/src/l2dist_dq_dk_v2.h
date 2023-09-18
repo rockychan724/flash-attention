@@ -83,13 +83,18 @@ struct L2Dist_dQ_dK_V2 {
             if (ki < Mma_tile_dq::MMAS_K)
                 smem_kt.load(frag_kt[ki & 1], ki);
             // Do the math for the values already in registers.
+            // TODO: remove acc_temp
             fmha::Fragment_accumulator acc_temp[Mma_tile_dq::MMAS_M][Mma_tile_dq::MMAS_N];
             fmha::Clear_accumulator<typename fmha::Accumulator_type, Cta_tile_dq::WARPS_K>::apply(acc_temp);
             fmha::gemm_cl<elem_type>(acc_temp, frag_p[ki - 1], frag_kt[(ki - 1) & 1]);
             #pragma unroll
             for (int mi = 0; mi < Mma_tile_dq::MMAS_M; ++mi) {
-                uint16_t sum_p_line0 = sum_frag(frag_p[ki - 1][mi].reg(0), frag_p[ki - 1][mi].reg(2));
-                uint16_t sum_p_line1 = sum_frag(frag_p[ki - 1][mi].reg(1), frag_p[ki - 1][mi].reg(3));
+                // v2.0
+                // uint16_t sum_p_line0 = sum_frag(frag_p[ki - 1][mi].reg(0), frag_p[ki - 1][mi].reg(2));
+                // uint16_t sum_p_line1 = sum_frag(frag_p[ki - 1][mi].reg(1), frag_p[ki - 1][mi].reg(3));
+                // v2.1
+                float sum_p_line0 = sum_frag_float(frag_p[ki - 1][mi].reg(0), frag_p[ki - 1][mi].reg(2));
+                float sum_p_line1 = sum_frag_float(frag_p[ki - 1][mi].reg(1), frag_p[ki - 1][mi].reg(3));
                 // do reduce sum to get rowsum of dPdivP
                 reduce_sum_in_line(sum_p_line0);
                 reduce_sum_in_line(sum_p_line1);
@@ -117,10 +122,9 @@ struct L2Dist_dQ_dK_V2 {
                         int col_in_warp = lane % 4 * 2 + 2 * (ri & 0x4) + (ri & 0x1);
                         int row_in_block = q_warp_offset_row + row_in_warp;
                         int col_in_block = q_warp_offset_col + col_in_warp;
-                        uint16_t q_it = smem_q.load_without_swizzle(row_in_block, col_in_block);  // get q_it
-                        uint16_t dPdivP_sum_i = row_in_warp < 8 ? sum_p_line0 : sum_p_line1; // smem_rowsum_dPdivP_[i];  // get rowsum(P')[i]
-                        float dq_in_one_warp = fmha::half_to_float(fmha::hmul(q_it, dPdivP_sum_i)) - acc_temp[mi][ni].elt(ri);
-                        acc_dq[mi][ni].elt(ri) += dq_in_one_warp;
+                        float q_it = fmha::half_to_float(smem_q.load_without_swizzle(row_in_block, col_in_block));  // get q_it
+                        float dPdivP_sum_i = row_in_warp < 8 ? sum_p_line0 : sum_p_line1; // smem_rowsum_dPdivP_[i];  // get rowsum(P')[i]
+                        acc_dq[mi][ni].elt(ri) += (q_it * dPdivP_sum_i - acc_temp[mi][ni].elt(ri));
                         // if (blockIdx.x==0 && blockIdx.y==0 && blockIdx.z==0 && loop_step_idx==0 && l==0 && ni==0) {
                         //     auto to_float = __half2float;
                         //     printf("*** tidx= %d lane=%d ki=%d mi=%d ni=%d ri=%d warp_row=%d warp_col=%d q_it[%d][%d]=%f, sumline={%f,%f} dq_in_one_warp=%f-%f=%f\n",
@@ -176,8 +180,12 @@ struct L2Dist_dQ_dK_V2 {
             fmha::gemm_cl<elem_type>(acc_temp, frag_dpt[(ki - 1)], frag_qt[(ki - 1) & 1]);
             #pragma unroll
             for (int mi = 0; mi < Mma_tile_dkv::MMAS_M; ++mi) {
-                uint16_t sum_dpt_line0 = sum_frag(frag_dpt[ki - 1][mi].reg(0), frag_dpt[ki - 1][mi].reg(2));
-                uint16_t sum_dpt_line1 = sum_frag(frag_dpt[ki - 1][mi].reg(1), frag_dpt[ki - 1][mi].reg(3));
+                // v2.0
+                // uint16_t sum_dpt_line0 = sum_frag(frag_dpt[ki - 1][mi].reg(0), frag_dpt[ki - 1][mi].reg(2));
+                // uint16_t sum_dpt_line1 = sum_frag(frag_dpt[ki - 1][mi].reg(1), frag_dpt[ki - 1][mi].reg(3));
+                // v2.1
+                float sum_dpt_line0 = sum_frag_float(frag_dpt[ki - 1][mi].reg(0), frag_dpt[ki - 1][mi].reg(2));
+                float sum_dpt_line1 = sum_frag_float(frag_dpt[ki - 1][mi].reg(1), frag_dpt[ki - 1][mi].reg(3));
                 // do reduce sum to get rowsum of dPdivP
                 reduce_sum_in_line(sum_dpt_line0);
                 reduce_sum_in_line(sum_dpt_line1);
@@ -205,10 +213,9 @@ struct L2Dist_dQ_dK_V2 {
                         int col_in_warp = lane % 4 * 2 + 2 * (ri & 0x4) + (ri & 0x1);
                         int row_in_block = k_warp_offset_row + row_in_warp;
                         int col_in_block = k_warp_offset_col + col_in_warp;
-                        uint16_t k_jt = smem_k.load_without_swizzle(row_in_block, col_in_block);  // get k_jt
-                        uint16_t dPdivP_sum_j = row_in_warp < 8 ? sum_dpt_line0 : sum_dpt_line1; // smem_rowsum_dPdivP_[i];  // get rowsum(P')[i]
-                        float dk_in_one_warp = fmha::half_to_float(fmha::hmul(k_jt, dPdivP_sum_j)) - acc_temp[mi][ni].elt(ri);
-                        acc_dk[mi][ni].elt(ri) += dk_in_one_warp;
+                        float k_jt = fmha::half_to_float(smem_k.load_without_swizzle(row_in_block, col_in_block));  // get k_jt
+                        float dPdivP_sum_j = row_in_warp < 8 ? sum_dpt_line0 : sum_dpt_line1; // smem_rowsum_dPdivP_[i];  // get rowsum(P')[i]
+                        acc_dk[mi][ni].elt(ri) += (k_jt * dPdivP_sum_j - acc_temp[mi][ni].elt(ri));
                         // if (blockIdx.x==0 && blockIdx.y==0 && blockIdx.z==0 && loop_step_idx==0 && l==0) {
                         //     auto to_float = __half2float;
                         //     printf("*** tidx= %d lane=%d ki=%d mi=%d ni=%d ri=%d warp_row=%d warp_col=%d k_jt[%d][%d]=%f, sumline={%f,%f} dk_in_one_warp=%f-%f=%f\n",
@@ -249,10 +256,21 @@ protected:
         return fmha::hadd(sum_temp_u16[0], sum_temp_u16[1]);
     }
 
+    __device__ inline float sum_frag_float(const uint32_t &a, const uint32_t &b) {
+        float2 a_f32 = fmha::half2_to_float2(a);
+        float2 b_f32 = fmha::half2_to_float2(b);
+        return a_f32.x + a_f32.y + b_f32.x + b_f32.y;
+    }
+
     // do reduce sum to get rowsum of dPdivP
     __device__ inline void reduce_sum_in_line(uint16_t &sum_line) {
         sum_line = fmha::hadd(sum_line, __shfl_xor_sync(0xffffffff, sum_line, 2, 4));
         sum_line = fmha::hadd(sum_line, __shfl_xor_sync(0xffffffff, sum_line, 1, 4));
+    }
+
+    __device__ inline void reduce_sum_in_line(float &sum_line) {
+        sum_line += __shfl_xor_sync(0xffffffff, sum_line, 2, 4);
+        sum_line += __shfl_xor_sync(0xffffffff, sum_line, 1, 4);
     }
 };
 

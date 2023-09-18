@@ -80,12 +80,31 @@ protected:
         return fmha::hadd(sum_temp_u16[0], sum_temp_u16[1]);
     }
 
+    __device__ inline uint32_t sum_of_square_float(const uint32_t a, const uint32_t b) {
+        float2 a_f32 = fmha::half2_to_float2(a);
+        float2 b_f32 = fmha::half2_to_float2(b);
+        return a_f32.x * a_f32.x + a_f32.y * a_f32.y + b_f32.x * b_f32.x + b_f32.y * b_f32.y;
+    }
+
     __device__ inline void reduce_sum_in_line(uint16_t &sum_line) {
         sum_line = fmha::hadd(sum_line, __shfl_xor_sync(0xffffffff, sum_line, 2, 4));
         sum_line = fmha::hadd(sum_line, __shfl_xor_sync(0xffffffff, sum_line, 1, 4));
     }
 
+    __device__ inline void reduce_sum_in_line(float &sum_line) {
+        sum_line += __shfl_xor_sync(0xffffffff, sum_line, 2, 4);
+        sum_line += __shfl_xor_sync(0xffffffff, sum_line, 1, 4);
+    }
+
     __device__ inline void gather_sum_k(uint16_t (&sum_k_line_all)[Mma_tile_p::N_PER_MMA/*16*/], uint16_t sum_k_line0, uint16_t sum_k_line1) {
+        #pragma unroll
+        for (int j = 0; j < Mma_tile_p::N_PER_MMA/*16*/ / 2; ++j) {
+            sum_k_line_all[j] = __shfl_sync(0xffffffff, sum_k_line0, j * 4);
+            sum_k_line_all[j + 8] = __shfl_sync(0xffffffff, sum_k_line1, j * 4);
+        }
+    }
+
+    __device__ inline void gather_sum_k(float (&sum_k_line_all)[Mma_tile_p::N_PER_MMA/*16*/], float sum_k_line0, float sum_k_line1) {
         #pragma unroll
         for (int j = 0; j < Mma_tile_p::N_PER_MMA/*16*/ / 2; ++j) {
             sum_k_line_all[j] = __shfl_sync(0xffffffff, sum_k_line0, j * 4);
@@ -162,10 +181,16 @@ struct L2Dist_Q_K_V2 : public L2Dist_Q_K_base<Kernel_traits> {
                 #pragma unroll
                 for (int ni = 0; ni < N; ++ni) {
                     // cal sum(Q^2) and sum(K^2)
-                    uint16_t sum_q_line0 = Base::sum_of_square(Base::frag_q[(ki-1)&1][mi].reg(0), Base::frag_q[(ki-1)&1][mi].reg(2));
-                    uint16_t sum_q_line1 = Base::sum_of_square(Base::frag_q[(ki-1)&1][mi].reg(1), Base::frag_q[(ki-1)&1][mi].reg(3));
-                    uint16_t sum_k_line0 = Base::sum_of_square(frag_k[ki-1][ni].reg(0), frag_k[ki-1][ni].reg(1));
-                    uint16_t sum_k_line1 = Base::sum_of_square(frag_k[ki-1][ni].reg(2), frag_k[ki-1][ni].reg(3));
+                    // v2.0
+                    // uint16_t sum_q_line0 = Base::sum_of_square(Base::frag_q[(ki-1)&1][mi].reg(0), Base::frag_q[(ki-1)&1][mi].reg(2));
+                    // uint16_t sum_q_line1 = Base::sum_of_square(Base::frag_q[(ki-1)&1][mi].reg(1), Base::frag_q[(ki-1)&1][mi].reg(3));
+                    // uint16_t sum_k_line0 = Base::sum_of_square(frag_k[ki-1][ni].reg(0), frag_k[ki-1][ni].reg(1));
+                    // uint16_t sum_k_line1 = Base::sum_of_square(frag_k[ki-1][ni].reg(2), frag_k[ki-1][ni].reg(3));
+                    // v2.1
+                    float sum_q_line0 = Base::sum_of_square_float(Base::frag_q[(ki-1)&1][mi].reg(0), Base::frag_q[(ki-1)&1][mi].reg(2));
+                    float sum_q_line1 = Base::sum_of_square_float(Base::frag_q[(ki-1)&1][mi].reg(1), Base::frag_q[(ki-1)&1][mi].reg(3));
+                    float sum_k_line0 = Base::sum_of_square_float(frag_k[ki-1][ni].reg(0), frag_k[ki-1][ni].reg(1));
+                    float sum_k_line1 = Base::sum_of_square_float(frag_k[ki-1][ni].reg(2), frag_k[ki-1][ni].reg(3));
 
                     // do reduce sum within a line in the warp (16x16)
                     Base::reduce_sum_in_line(sum_q_line0);  // sum_q_line0 = sum of sum_q_line0 in 4 threads within a line.
@@ -174,7 +199,7 @@ struct L2Dist_Q_K_V2 : public L2Dist_Q_K_base<Kernel_traits> {
                     Base::reduce_sum_in_line(sum_k_line1);
 
                     // store sum_k_line0 and sum_k_line0 in all threads within a warp
-                    uint16_t sum_k_line_all[Mma_tile_p::N_PER_MMA/*16*/];
+                    float sum_k_line_all[Mma_tile_p::N_PER_MMA/*16*/];
                     Base::gather_sum_k(sum_k_line_all, sum_k_line0, sum_k_line1);
 
                     /**
@@ -194,10 +219,13 @@ struct L2Dist_Q_K_V2 : public L2Dist_Q_K_base<Kernel_traits> {
                     for (int ri = 0; ri < 8; ++ri) {
                         int row_in_warp = (lane >> 2) + 4 * (ri & 0x2);
                         int col_in_warp = lane % 4 * 2 + 2 * (ri & 0x4) + (ri & 0x1);
-                        uint16_t sum_q_line = row_in_warp < 8 ? sum_q_line0 : sum_q_line1;
-                        uint16_t sum_k_line = sum_k_line_all[col_in_warp];
+                        float sum_q_line = row_in_warp < 8 ? sum_q_line0 : sum_q_line1;
+                        float sum_k_line = sum_k_line_all[col_in_warp];
                         // q^2 + k^2 - 2*q*k
-                        acc_p[mi][ni].elt(ri) += (fmha::half_to_float(fmha::hadd(sum_q_line, sum_k_line)) - 2 * acc_temp[mi][ni].elt(ri));
+                        // v2.0
+                        // acc_p[mi][ni].elt(ri) += (fmha::half_to_float(fmha::hadd(sum_q_line, sum_k_line)) - 2 * acc_temp[mi][ni].elt(ri));
+                        // v2.1
+                        acc_p[mi][ni].elt(ri) += (sum_q_line + sum_k_line - 2 * acc_temp[mi][ni].elt(ri));
                     }
                 }
             }
@@ -225,6 +253,7 @@ struct L2Dist_Q_K_V2 : public L2Dist_Q_K_base<Kernel_traits> {
         for (int mi = 0; mi < M; ++mi) {
             #pragma unroll
             for (int ni = 0; ni < N; ++ni) {
+                #pragma unroll
                 for (int ri = 0; ri < 8; ++ri) {
                     acc_p[mi][ni].elt(ri) = -std::sqrt(acc_p[mi][ni].elt(ri));
                     // asm volatile("sqrt.approx.ftz.f32 %0, %1;" : "=f"(acc_p[mi][ni].elt(ri)), "+f"(acc_p[mi][ni].elt(ri))); // Little acceleration effect
@@ -296,6 +325,7 @@ struct L2Dist_Q_K_V2<Kernel_traits, false, elem_type_> : public L2Dist_Q_K_base<
             }
             // Do the math for the values already in registers.
             // TODO: @jinshi: compare the performance between cutlass and raw PTX's mma.m16n8k16
+            // TODO: @jinshi: remove acc_temp
             fmha::Fragment_accumulator acc_temp[M][N];
             fmha::Clear_accumulator<typename fmha::Accumulator_type, Cta_tile_p::WARPS_K>::apply(acc_temp);
             fmha::gemm_cl<elem_type>(acc_temp, Base::frag_q[(ki - 1) & 1], frag_k[(ki - 1) & 1]);
@@ -305,10 +335,16 @@ struct L2Dist_Q_K_V2<Kernel_traits, false, elem_type_> : public L2Dist_Q_K_base<
                 #pragma unroll
                 for (int ni = 0; ni < N; ++ni) {
                     // cal sum(Q^2) and sum(K^2)
-                    uint16_t sum_q_line0 = Base::sum_of_square(Base::frag_q[(ki-1)&1][mi].reg(0), Base::frag_q[(ki-1)&1][mi].reg(2));
-                    uint16_t sum_q_line1 = Base::sum_of_square(Base::frag_q[(ki-1)&1][mi].reg(1), Base::frag_q[(ki-1)&1][mi].reg(3));
-                    uint16_t sum_k_line0 = Base::sum_of_square(frag_k[(ki-1)&1][ni].reg(0), frag_k[(ki-1)&1][ni].reg(1));
-                    uint16_t sum_k_line1 = Base::sum_of_square(frag_k[(ki-1)&1][ni].reg(2), frag_k[(ki-1)&1][ni].reg(3));
+                    // v2.0
+                    // uint16_t sum_q_line0 = Base::sum_of_square(Base::frag_q[(ki-1)&1][mi].reg(0), Base::frag_q[(ki-1)&1][mi].reg(2));
+                    // uint16_t sum_q_line1 = Base::sum_of_square(Base::frag_q[(ki-1)&1][mi].reg(1), Base::frag_q[(ki-1)&1][mi].reg(3));
+                    // uint16_t sum_k_line0 = Base::sum_of_square(frag_k[ki-1][ni].reg(0), frag_k[ki-1][ni].reg(1));
+                    // uint16_t sum_k_line1 = Base::sum_of_square(frag_k[ki-1][ni].reg(2), frag_k[ki-1][ni].reg(3));
+                    // v2.1
+                    float sum_q_line0 = Base::sum_of_square_float(Base::frag_q[(ki-1)&1][mi].reg(0), Base::frag_q[(ki-1)&1][mi].reg(2));
+                    float sum_q_line1 = Base::sum_of_square_float(Base::frag_q[(ki-1)&1][mi].reg(1), Base::frag_q[(ki-1)&1][mi].reg(3));
+                    float sum_k_line0 = Base::sum_of_square_float(frag_k[(ki-1)&1][ni].reg(0), frag_k[(ki-1)&1][ni].reg(1));
+                    float sum_k_line1 = Base::sum_of_square_float(frag_k[(ki-1)&1][ni].reg(2), frag_k[(ki-1)&1][ni].reg(3));
 
                     // do reduce sum within a line in the warp (16x16)
                     Base::reduce_sum_in_line(sum_q_line0);  // sum_q_line0 = sum of sum_q_line0 in 4 threads within a line.
@@ -317,7 +353,7 @@ struct L2Dist_Q_K_V2<Kernel_traits, false, elem_type_> : public L2Dist_Q_K_base<
                     Base::reduce_sum_in_line(sum_k_line1);
 
                     // store sum_k_line0 and sum_k_line0 in all threads within a warp
-                    uint16_t sum_k_line_all[Mma_tile_p::N_PER_MMA/*16*/];
+                    float sum_k_line_all[Mma_tile_p::N_PER_MMA/*16*/];
                     Base::gather_sum_k(sum_k_line_all, sum_k_line0, sum_k_line1);
 
                     /**
@@ -337,10 +373,13 @@ struct L2Dist_Q_K_V2<Kernel_traits, false, elem_type_> : public L2Dist_Q_K_base<
                     for (int ri = 0; ri < 8; ++ri) {
                         int row_in_warp = (lane >> 2) + 4 * (ri & 0x2);
                         int col_in_warp = lane % 4 * 2 + 2 * (ri & 0x4) + (ri & 0x1);
-                        uint16_t sum_q_line = row_in_warp < 8 ? sum_q_line0 : sum_q_line1;
-                        uint16_t sum_k_line = sum_k_line_all[col_in_warp];
+                        float sum_q_line = row_in_warp < 8 ? sum_q_line0 : sum_q_line1;
+                        float sum_k_line = sum_k_line_all[col_in_warp];
                         // q^2 + k^2 - 2*q*k
-                        acc_p[mi][ni].elt(ri) += (fmha::half_to_float(fmha::hadd(sum_q_line, sum_k_line)) - 2 * acc_temp[mi][ni].elt(ri));
+                        // v2.0
+                        // acc_p[mi][ni].elt(ri) += (fmha::half_to_float(fmha::hadd(sum_q_line, sum_k_line)) - 2 * acc_temp[mi][ni].elt(ri));
+                        // v2.1
+                        acc_p[mi][ni].elt(ri) += (sum_q_line + sum_k_line - 2 * acc_temp[mi][ni].elt(ri));
                     }
                 }
             }
@@ -368,6 +407,7 @@ struct L2Dist_Q_K_V2<Kernel_traits, false, elem_type_> : public L2Dist_Q_K_base<
         for (int mi = 0; mi < M; ++mi) {
             #pragma unroll
             for (int ni = 0; ni < N; ++ni) {
+                #pragma unroll
                 for (int ri = 0; ri < 8; ++ri) {
                     acc_p[mi][ni].elt(ri) = -std::sqrt(acc_p[mi][ni].elt(ri));
                     // asm volatile("sqrt.approx.ftz.f32 %0, %1;" : "=f"(acc_p[mi][ni].elt(ri)), "+f"(acc_p[mi][ni].elt(ri))); // Little acceleration effect
