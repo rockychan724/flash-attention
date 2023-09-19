@@ -158,6 +158,10 @@ struct L2Dist_Q_K_V2 : public L2Dist_Q_K_base<Kernel_traits> {
         }
     }
 
+    __device__ inline void reload_k(){
+        // Noop.
+    }
+
     template<typename Acc, int M, int N>
     __device__ inline void cal_l2(Acc (&acc_p)[M][N], int tidx=-1, int loop_step_idx=-1, int l=-1){
         int lane = tidx % WARP_SIZE;
@@ -263,10 +267,6 @@ struct L2Dist_Q_K_V2 : public L2Dist_Q_K_base<Kernel_traits> {
         }
     }
 
-    __device__ inline void reload_k(){
-        // Noop.
-    }
-
     Fragment_k frag_k[Mma_tile_p::MMAS_K][Mma_tile_p::MMAS_N];
 };
 
@@ -306,6 +306,10 @@ struct L2Dist_Q_K_V2<Kernel_traits, false, elem_type_> : public L2Dist_Q_K_base<
     }
 
     __device__ inline void load_k(){
+        Base::smem_k.load(frag_k[0], 0);
+    }
+
+    __device__ inline void reload_k(){
         Base::smem_k.load(frag_k[0], 0);
     }
 
@@ -415,10 +419,6 @@ struct L2Dist_Q_K_V2<Kernel_traits, false, elem_type_> : public L2Dist_Q_K_base<
                 }
             }
         }
-    }
-
-    __device__ inline void reload_k(){
-        Base::smem_k.load(frag_k[0], 0);
     }
 };
 

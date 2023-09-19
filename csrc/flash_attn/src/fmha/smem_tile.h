@@ -217,8 +217,10 @@ struct Smem_tile_without_skews {
         // }
         if( BUFFERS_PER_TILE > 1 && smem_read_offset_ >= BYTES_PER_TILE_INC_BOUNDARY ) {
             this->smem_read_offset_ -= BYTES_PER_TILE_INC_BOUNDARY;
+            this->smem_read_offset_init_ = this->smem_read_offset_;
         } else if( BUFFERS_PER_TILE > 1 ) {
             this->smem_read_offset_ += BYTES_PER_BUFFER;
+            this->smem_read_offset_init_ = this->smem_read_offset_;
         }
     }
 
@@ -234,6 +236,7 @@ struct Smem_tile_without_skews {
             // this->smem_read_buffer_ -= smem_read_buffer_ >= BYTES_PER_TILE ? BYTES_PER_TILE : 0;
             this->smem_read_offset_ += N * BYTES_PER_BUFFER;
             this->smem_read_offset_ -= smem_read_offset_ >= BYTES_PER_TILE ? BYTES_PER_TILE : 0;
+            this->smem_read_offset_init_ = this->smem_read_offset_;
         }
     }
 
@@ -332,10 +335,17 @@ struct Smem_tile_without_skews {
         return dst_ij;
     }
 
+    // Reset the read offset.
+    inline __device__ void reset_read_offset_from_init() {
+        this->smem_read_offset_ = this->smem_read_offset_init_;
+    }
+
     // The shared memory pointer.
     const uint32_t smem_;
     // The read offset. Reserve 4 offsets if needed.
     int smem_read_offset_;
+    // The read offset. Reserve 4 offsets if needed.
+    int smem_read_offset_init_;
     // The write offset.
     int smem_write_offset_;
     // The buffer base offset for read.
@@ -474,6 +484,8 @@ struct Smem_tile_row_a : public Smem_tile_without_skews<Cta_tile,
 
         // The shared memory offset.
         this->smem_read_offset_ = smem_read_row*Base::BYTES_PER_ROW_BEFORE_PACKING + smem_read_col*BYTES_PER_LDS;
+
+        this->smem_read_offset_init_ = this->smem_read_offset_;
     }
 
     // Rewind smem_read_offset for last LDS phase in main loop.
@@ -531,7 +543,6 @@ struct Smem_tile_row_a : public Smem_tile_without_skews<Cta_tile,
         // Reset the read offset.
         this->smem_read_offset_ ^= MASK * BYTES_PER_LDS * 2;
     }
-
 };
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -667,6 +678,8 @@ struct Smem_tile_col_b : public Smem_tile_without_skews<Cta_tile,
         smem_read_col ^= (tidx & 0x08) / 8;
         // The shared memory offset.
         this->smem_read_offset_ = smem_read_row*Base::BYTES_PER_ROW_BEFORE_PACKING + smem_read_col*BYTES_PER_LDS;
+
+        this->smem_read_offset_init_ = this->smem_read_offset_;
     }
 
     // Rewind smem_read_offset for last LDS phase in main loop.

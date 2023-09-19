@@ -965,7 +965,6 @@ inline __device__ void compute_dq_dk_dv_1xN_one_iter(const Params &params, Prng 
         typename Smem_tile_st::Fragment frag_dpt[Mma_tile_dkv::MMAS_K][Mma_tile_dkv::MMAS_M];
         smem_dp.load(frag_dpt);
 
-        gemm_q_k.reload_k();  // TODO: to delete
 
         typename Smem_tile_qt::Fragment frag_qt[2][Mma_tile_dkv::MMAS_N];
         static_assert(Smem_tile_qt::Fragment::NUM_REGS == 4);
@@ -976,6 +975,8 @@ inline __device__ void compute_dq_dk_dv_1xN_one_iter(const Params &params, Prng 
 
         // Make sure dQ is in shared memory.
         __syncthreads();
+
+        gemm_q_k.reload_k();  // TODO: to delete
 
         // Commit the values for Q and dO into shared memory.
         if (l + 1 < steps) {
