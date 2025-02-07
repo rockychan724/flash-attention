@@ -36,14 +36,12 @@ def test_L2Attention():
     h = 8
     d = 64
 
-    qkv = torch.randn(
-        (b, s, 3, h, d),
-        device=device,
-        dtype=dtype
-    )
+    q = torch.randn((b, s, h, d), device=device, dtype=dtype)
+    k = torch.randn((b, s + 100, h, d), device=device, dtype=dtype)
+    v = torch.randn((b, s + 100, h, d), device=device, dtype=dtype)
 
     l2attention = L2Attention()
-    output = l2attention(qkv)[0]
+    output = l2attention(q, k, v, cross_attention=True)[0]
     print(f"output shape: {output.shape}")
 
 

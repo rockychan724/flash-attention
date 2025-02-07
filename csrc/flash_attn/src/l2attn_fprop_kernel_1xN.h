@@ -31,12 +31,20 @@
 #include "fmha_kernel.h"
 #include "fmha/kernel_traits.h"
 #include "fmha/utils.h"
-#include "gemm_q_k.h"
-#include "l2dist_q_k.h"
+#include "l2dist_q_k_v2.h"
 
 namespace fmha {
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////
+/**
+ * Origin attention:
+ * P = Q*K^T / sqrt(d), P_masked = MASK(P), S = Softmax(P_masked)
+ * S_dropped = dropout(S), O = S_dropped*V
+ * 
+ * L2attn:
+ * P = -L2dist(Q, K) / sqrt(d), P_masked = MASK(P), S = Softmax(P_masked)
+ * S_dropped = dropout(S), O = S_dropped*V
+*/
 
 template<typename Kernel_traits, bool Is_dropout, bool Is_causal, bool Return_softmax, bool has_attn_mask, bool has_attn_bias, bool Is_first, bool Is_last, typename Params, typename Prng>
 inline __device__ void device_1xN_(const Params &params, const int bidb, const int bidh, int steps, Prng &ph, const int loop_step_idx) {
@@ -83,7 +91,8 @@ inline __device__ void device_1xN_(const Params &params, const int bidb, const i
     using Smem_softmax_sum = typename Kernel_traits::Smem_dp_sum;
 
     // using Gemm1 = Gemm_Q_K<Kernel_traits, Kernel_traits::K_IN_REGS, elem_type>;
-    using Gemm1 = L2Dist_Q_K<Kernel_traits, elem_type>;
+    // using L2Dist = L2Dist_Q_K_V1<Kernel_traits, elem_type>;
+    using L2Dist = L2Dist_Q_K_V2<Kernel_traits, Kernel_traits::K_IN_REGS, elem_type>;
 
     using Softmax = fmha::Softmax<Cta_tile_p, Kernel_traits>;
 
@@ -100,7 +109,7 @@ inline __device__ void device_1xN_(const Params &params, const int bidb, const i
     // if( binfo.stop_early() ) return;
     if( binfo.stop_early(loop_step_idx * Cta_tile_p::N) ) return;
 
-    Gemm1 gemm_q_k(smem_, tidx);
+    L2Dist gemm_q_k(smem_, tidx);
     // Allocate the global memory tile loader for Q.
     Gmem_tile_q gmem_q(params.q_ptr, params.q_row_stride_in_elts, params.q_head_stride_in_elts,
                        params.d, binfo, tidx, true);
@@ -167,13 +176,13 @@ inline __device__ void device_1xN_(const Params &params, const int bidb, const i
     Gmem_tile_v gmem_v(params.v_ptr, params.v_row_stride_in_elts, params.v_head_stride_in_elts,
                        params.d, binfo, tidx, false);
     // The base pointer of smem_v;
-    char *smem_v_ = &smem_[Gemm1::SMEM_OFFSET_V];
+    char *smem_v_ = &smem_[L2Dist::SMEM_OFFSET_V];
     
     // Allocate the shared memory tile loader for V. We use the same as K so be careful!!!
     Smem_tile_v smem_v(smem_v_, tidx);
 
     // Allocate the shared memory tile loader for O. We use the same as K so be careful!!!
-    Smem_tile_o smem_o(&smem_[Gemm1::SMEM_OFFSET_O], tidx);
+    Smem_tile_o smem_o(&smem_[L2Dist::SMEM_OFFSET_O], tidx);
 
     if (!Is_first) {
         gmem_k.move(loop_step_idx);
@@ -196,8 +205,8 @@ inline __device__ void device_1xN_(const Params &params, const int bidb, const i
     }
 
     // Commit the data for Q and V to shared memory.
-    // gmem_q.commit(gemm_q_k.smem_q);  // to delete
-    gmem_q.commit_naive(gemm_q_k.smem_q);
+    gmem_q.commit(gemm_q_k.smem_q);  // to delete
+    // gmem_q.commit_naive(gemm_q_k.smem_q);
     gmem_v.commit(smem_v);
 
     // const uint32_t scale_bmm1 = reinterpret_cast<const uint32_t&>(params.scale_bmm1);
@@ -208,14 +217,14 @@ inline __device__ void device_1xN_(const Params &params, const int bidb, const i
 
     // Commit the data for K to shared memory.
     if( !Kernel_traits::SHARE_SMEM_FOR_K_AND_V ) {
-        // gmem_k.commit(gemm_q_k.smem_k);  // to delete
-        gmem_k.commit_naive(gemm_q_k.smem_k);
+        gmem_k.commit(gemm_q_k.smem_k);  // to delete
+        // gmem_k.commit_naive(gemm_q_k.smem_k);
     }
 
     __syncthreads();
 
     // Load the fragments for Q.
-    // gemm_q_k.load_q();  // to delete
+    gemm_q_k.load_q();  // to delete
 
     // Load the fragments for V. We keep the data in registers during the entire kernel.
     typename Smem_tile_v::Fragment frag_v[Mma_tile_o::MMAS_K][Mma_tile_o::MMAS_N];
@@ -230,42 +239,20 @@ inline __device__ void device_1xN_(const Params &params, const int bidb, const i
         __syncthreads();
 
         // Commit the data to shared memory for V.
-        // gmem_k.commit(gemm_q_k.smem_k);  // to delete
-        gmem_k.commit_naive(gemm_q_k.smem_k);
+        gmem_k.commit(gemm_q_k.smem_k);  // to delete
+        // gmem_k.commit_naive(gemm_q_k.smem_k);
 
         // Make sure the data is in shared memory.
         __syncthreads();
     }
 
-    // if (blockIdx.x==0 && blockIdx.y==0 && blockIdx.z==0 && loop_step_idx==0) {
-    //     int row = tidx / 8;
-    //     int col = tidx % 8;
-    //     half *temp_q = gemm_q_k.smem_q_ptr_ + row * 64 + col * 8;
-    //     printf("idx= %d loop_step_idx=%d smem_q[%d][%d]={%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f}\n", tidx, loop_step_idx, row, col*8,
-    //             __half2float(temp_q[0]), __half2float(temp_q[1]),
-    //             __half2float(temp_q[2]), __half2float(temp_q[3]),
-    //             __half2float(temp_q[4]), __half2float(temp_q[5]),
-    //             __half2float(temp_q[6]), __half2float(temp_q[7]));
-    //     // int row = tidx; 
-    //     // half *temp_k = (half *)gemm_q_k.smem_k.smem_ptr_ + row * 128;  // each thread print two rows elts.
-    //     // printf("idx= %d smem_k[%d]={%.3f,%.3f,%.3f,%.3f,...,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,...,%.3f,%.3f,%.3f,%.3f}\n", tidx, row, 
-    //     //         __half2float(temp_k[0]), __half2float(temp_k[1]),
-    //     //         __half2float(temp_k[2]), __half2float(temp_k[3]),
-    //     //         __half2float(temp_k[60]), __half2float(temp_k[61]),
-    //     //         __half2float(temp_k[62]), __half2float(temp_k[63]),
-    //     //         __half2float(temp_k[64]), __half2float(temp_k[65]),
-    //     //         __half2float(temp_k[66]), __half2float(temp_k[67]),
-    //     //         __half2float(temp_k[124]), __half2float(temp_k[125]),
-    //     //         __half2float(temp_k[126]), __half2float(temp_k[127]));
-    // }
-
-    // // Load the fragments for K. 
-    // gemm_q_k.load_k();  // to delete
+    // Load the fragments for K. 
+    gemm_q_k.load_k();  // to delete
 
     // Create the object to do the softmax.
-    Softmax softmax(params, &smem_[Gemm1::SMEM_OFFSET_SOFTMAX], tidx);
+    Softmax softmax(params, &smem_[L2Dist::SMEM_OFFSET_SOFTMAX], tidx);
 
-    Smem_softmax_sum smem_softmax_lse(reinterpret_cast<float *>(&smem_[Gemm1::SMEM_BYTES]), tidx);
+    Smem_softmax_sum smem_softmax_lse(reinterpret_cast<float *>(&smem_[L2Dist::SMEM_BYTES]), tidx);
 
     // Load over the entire sequence length.
     for (int l = blockIdx.z; l < steps; l += step_stride) {
@@ -278,9 +265,135 @@ inline __device__ void device_1xN_(const Params &params, const int bidb, const i
         fmha::Fragment_accumulator acc_p[Mma_tile_p::MMAS_M][Mma_tile_p::MMAS_N];
         fmha::Clear_accumulator<typename fmha::Accumulator_type, Cta_tile_p::WARPS_K>::apply(acc_p);
 
-        // Do this part of P = Q * K^T.
+        // Do this part of P = L2(Q, K).
         // gemm_q_k(acc_p);  // to delete
-        gemm_q_k(acc_p, tidx, l);
+        gemm_q_k.cal_l2(acc_p, tidx, loop_step_idx, l);
+        // #pragma unroll
+        // for (int mi = 0; mi < Mma_tile_p::MMAS_M; ++mi) {
+        //     #pragma unroll
+        //     for (int ni = 0; ni < Mma_tile_p::MMAS_N; ++ni) {
+        //         if (blockIdx.x==0 && blockIdx.y==0 && blockIdx.z==0 && loop_step_idx==0) {
+        //             auto to_float = __half2float;
+        //             printf("*** l= %d tidx= %d acc_p[%d][%d].elt={%f,%f,%f,%f,%f,%f,%f,%f}\n", l, tidx, mi, ni,
+        //                 acc_p[mi][ni].elt(0),acc_p[mi][ni].elt(1),acc_p[mi][ni].elt(2),acc_p[mi][ni].elt(3),
+        //                 acc_p[mi][ni].elt(4),acc_p[mi][ni].elt(5),acc_p[mi][ni].elt(6),acc_p[mi][ni].elt(7)
+        //             );
+        //         }
+        //     }
+        // }
+
+        // // print smem_k
+        // if (blockIdx.x==0 && blockIdx.y==0 && blockIdx.z==0 && loop_step_idx==0 && l==5) {
+        //     // static_assert(Kernel_traits::THREADS >= Cta_tile_p::N, "");
+        //     int rows_per_thread = Cta_tile_p::N / Kernel_traits::THREADS;
+        //     // int elts_per_thread = Cta_tile_p::K / rows_per_thread;
+        //     int row = tidx * rows_per_thread;
+        //     // int col = tidx % rows_per_thread;
+        //     half *temp = (half *)gemm_q_k.smem_k.smem_ptr_ + row * Cta_tile_p::K; // + col * elts_per_thread;  // each thread print two rows elts.
+        //     printf("*** l= %d tidx= %d smem_k[%d][0-15]={%f,%f,%f,%f,%f,%f,%f,%f,%f,%f,%f,%f,%f,%f,%f,%f}\n",
+        //             l, tidx, row,
+        //             __half2float(temp[0]), __half2float(temp[1]),
+        //             __half2float(temp[2]), __half2float(temp[3]),
+        //             __half2float(temp[4]), __half2float(temp[5]),
+        //             __half2float(temp[6]), __half2float(temp[7]),
+        //             __half2float(temp[8]), __half2float(temp[9]),
+        //             __half2float(temp[10]), __half2float(temp[11]),
+        //             __half2float(temp[12]), __half2float(temp[13]),
+        //             __half2float(temp[14]), __half2float(temp[15])
+        //     );
+        //     printf("*** l= %d tidx= %d smem_k[%d][16-31]={%f,%f,%f,%f,%f,%f,%f,%f,%f,%f,%f,%f,%f,%f,%f,%f}\n",
+        //             l, tidx, row,
+        //             __half2float(temp[16]), __half2float(temp[17]),
+        //             __half2float(temp[18]), __half2float(temp[19]),
+        //             __half2float(temp[20]), __half2float(temp[21]),
+        //             __half2float(temp[22]), __half2float(temp[23]),
+        //             __half2float(temp[24]), __half2float(temp[25]),
+        //             __half2float(temp[26]), __half2float(temp[27]),
+        //             __half2float(temp[28]), __half2float(temp[29]),
+        //             __half2float(temp[30]), __half2float(temp[31])
+        //     );
+        //     printf("*** l= %d tidx= %d smem_k[%d][32-47]={%f,%f,%f,%f,%f,%f,%f,%f,%f,%f,%f,%f,%f,%f,%f,%f}\n",
+        //             l, tidx, row,
+        //             __half2float(temp[32]), __half2float(temp[33]),
+        //             __half2float(temp[34]), __half2float(temp[35]),
+        //             __half2float(temp[36]), __half2float(temp[37]),
+        //             __half2float(temp[38]), __half2float(temp[39]),
+        //             __half2float(temp[40]), __half2float(temp[41]),
+        //             __half2float(temp[42]), __half2float(temp[43]),
+        //             __half2float(temp[44]), __half2float(temp[45]),
+        //             __half2float(temp[46]), __half2float(temp[47])
+        //     );
+        //     printf("*** l= %d tidx= %d smem_k[%d][48-63]={%f,%f,%f,%f,%f,%f,%f,%f,%f,%f,%f,%f,%f,%f,%f,%f}\n",
+        //             l, tidx, row,
+        //             __half2float(temp[48]), __half2float(temp[49]),
+        //             __half2float(temp[50]), __half2float(temp[51]),
+        //             __half2float(temp[52]), __half2float(temp[53]),
+        //             __half2float(temp[54]), __half2float(temp[55]),
+        //             __half2float(temp[56]), __half2float(temp[57]),
+        //             __half2float(temp[58]), __half2float(temp[59]),
+        //             __half2float(temp[60]), __half2float(temp[61]),
+        //             __half2float(temp[62]), __half2float(temp[63])
+        //     );
+        // }
+        // // print smem_q
+        // if (blockIdx.x==0 && blockIdx.y==0 && blockIdx.z==0 && loop_step_idx==0 && l==5 && tidx < 16) {
+        //     // static_assert(Kernel_traits::THREADS >= Cta_tile_p::M, "");
+        //     // int threads_per_row = Kernel_traits::THREADS / Cta_tile_p::M;
+        //     // int elts_per_thread = Cta_tile_p::K / threads_per_row;
+        //     // int row = tidx / threads_per_row;
+        //     // int col = tidx % threads_per_row;
+        //     // half *temp = (half *)gemm_q_k.smem_q.smem_ptr_ + row * Cta_tile_p::K + col * elts_per_thread;  // each thread print two rows elts.
+        //     // printf("*** tidx= %d smem_q[%d][%d-%d]={%f,%f,%f,%f}\n",
+        //     //         tidx, row, col * elts_per_thread, (col + 1) * elts_per_thread - 1,
+        //     //         __half2float(temp[0]), __half2float(temp[1]),
+        //     //         __half2float(temp[2]), __half2float(temp[3]));
+        //     int row = tidx;
+        //     half *temp = (half *)gemm_q_k.smem_q.smem_ptr_ + row * Cta_tile_p::K;
+        //     printf("*** l= %d tidx= %d smem_k[%d][0-15]={%f,%f,%f,%f,%f,%f,%f,%f,%f,%f,%f,%f,%f,%f,%f,%f}\n",
+        //             l, tidx, row,
+        //             __half2float(temp[0]), __half2float(temp[1]),
+        //             __half2float(temp[2]), __half2float(temp[3]),
+        //             __half2float(temp[4]), __half2float(temp[5]),
+        //             __half2float(temp[6]), __half2float(temp[7]),
+        //             __half2float(temp[8]), __half2float(temp[9]),
+        //             __half2float(temp[10]), __half2float(temp[11]),
+        //             __half2float(temp[12]), __half2float(temp[13]),
+        //             __half2float(temp[14]), __half2float(temp[15])
+        //     );
+        //     printf("*** l= %d tidx= %d smem_k[%d][16-31]={%f,%f,%f,%f,%f,%f,%f,%f,%f,%f,%f,%f,%f,%f,%f,%f}\n",
+        //             l, tidx, row,
+        //             __half2float(temp[16]), __half2float(temp[17]),
+        //             __half2float(temp[18]), __half2float(temp[19]),
+        //             __half2float(temp[20]), __half2float(temp[21]),
+        //             __half2float(temp[22]), __half2float(temp[23]),
+        //             __half2float(temp[24]), __half2float(temp[25]),
+        //             __half2float(temp[26]), __half2float(temp[27]),
+        //             __half2float(temp[28]), __half2float(temp[29]),
+        //             __half2float(temp[30]), __half2float(temp[31])
+        //     );
+        //     printf("*** l= %d tidx= %d smem_k[%d][32-47]={%f,%f,%f,%f,%f,%f,%f,%f,%f,%f,%f,%f,%f,%f,%f,%f}\n",
+        //             l, tidx, row,
+        //             __half2float(temp[32]), __half2float(temp[33]),
+        //             __half2float(temp[34]), __half2float(temp[35]),
+        //             __half2float(temp[36]), __half2float(temp[37]),
+        //             __half2float(temp[38]), __half2float(temp[39]),
+        //             __half2float(temp[40]), __half2float(temp[41]),
+        //             __half2float(temp[42]), __half2float(temp[43]),
+        //             __half2float(temp[44]), __half2float(temp[45]),
+        //             __half2float(temp[46]), __half2float(temp[47])
+        //     );
+        //     printf("*** l= %d tidx= %d smem_k[%d][48-63]={%f,%f,%f,%f,%f,%f,%f,%f,%f,%f,%f,%f,%f,%f,%f,%f}\n",
+        //             l, tidx, row,
+        //             __half2float(temp[48]), __half2float(temp[49]),
+        //             __half2float(temp[50]), __half2float(temp[51]),
+        //             __half2float(temp[52]), __half2float(temp[53]),
+        //             __half2float(temp[54]), __half2float(temp[55]),
+        //             __half2float(temp[56]), __half2float(temp[57]),
+        //             __half2float(temp[58]), __half2float(temp[59]),
+        //             __half2float(temp[60]), __half2float(temp[61]),
+        //             __half2float(temp[62]), __half2float(temp[63])
+        //     );
+        // }
 
         // if ((threadIdx.x == 0) && (blockIdx.x == 0) && (blockIdx.y == 0) && (l == 0))  {
         //     printf("acc_p=%.6f, %.6f\n", acc_p[0][0].elt(0), acc_p[0][0].elt(1));
@@ -447,8 +560,8 @@ inline __device__ void device_1xN_(const Params &params, const int bidb, const i
 
         // Commit the values for Q into shared memory.
         if (l + step_stride < steps) {
-            // gmem_q.commit(gemm_q_k.smem_q);  // to delete
-            gmem_q.commit_naive(gemm_q_k.smem_q);
+            gmem_q.commit(gemm_q_k.smem_q);  // to delete
+            // gmem_q.commit_naive(gemm_q_k.smem_q);
         }
 
         if (Is_dropout && encode_dropout_in_sign_bit) {
@@ -598,13 +711,13 @@ inline __device__ void device_1xN_(const Params &params, const int bidb, const i
 
         // Move to the next part of the output.
         if (!(Is_first && Is_last)) { gmem_o_tmp.move(step_stride); }
-        // gemm_q_k.reload_k();  // to delete
+        gemm_q_k.reload_k();  // to delete
 
         // Make sure we are reading from the correct buffer.
         gemm_q_k.smem_q.move_to_next_read_buffer();
         // Trigger the load from shared memory for the next series of Q values.
         if (l + step_stride < steps) {
-            // gemm_q_k.reload_q();  // to delete
+            gemm_q_k.reload_q();  // to delete
         }
     }  // Outer loop over the sequence length.
 }

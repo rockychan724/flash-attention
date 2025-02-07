@@ -59,6 +59,8 @@ template<
 >
 struct Smem_tile_without_skews {
 
+    // The number of elements per row in tile without padding or packing
+    enum { N = N_ };
     // The size in bits of each element.
     enum { BITS_PER_ELEMENT = BITS_PER_ELEMENT_ };
     // The size in bytes of a single STS.
@@ -215,8 +217,10 @@ struct Smem_tile_without_skews {
         // }
         if( BUFFERS_PER_TILE > 1 && smem_read_offset_ >= BYTES_PER_TILE_INC_BOUNDARY ) {
             this->smem_read_offset_ -= BYTES_PER_TILE_INC_BOUNDARY;
+            this->smem_read_offset_init_ = this->smem_read_offset_;
         } else if( BUFFERS_PER_TILE > 1 ) {
             this->smem_read_offset_ += BYTES_PER_BUFFER;
+            this->smem_read_offset_init_ = this->smem_read_offset_;
         }
     }
 
@@ -232,6 +236,7 @@ struct Smem_tile_without_skews {
             // this->smem_read_buffer_ -= smem_read_buffer_ >= BYTES_PER_TILE ? BYTES_PER_TILE : 0;
             this->smem_read_offset_ += N * BYTES_PER_BUFFER;
             this->smem_read_offset_ -= smem_read_offset_ >= BYTES_PER_TILE ? BYTES_PER_TILE : 0;
+            this->smem_read_offset_init_ = this->smem_read_offset_;
         }
     }
 
@@ -316,10 +321,31 @@ struct Smem_tile_without_skews {
         this->store(gmem_ptrs, tmp);
     }
 
+    // Load one element in no Swizzle mode from shared memory.
+    inline __device__ uint16_t load_without_swizzle(int i, int j) {
+        // get tidx when writting data from global memory to shared memory
+        int tidx_when_writting = (i * N + j) * (fmha::BITS_PER_ELEMENT_A / 8) / BYTES_PER_STS;
+        int tail_bytes = (i * N + j) * (fmha::BITS_PER_ELEMENT_A / 8) % BYTES_PER_STS;
+        int smem_write_row = tidx_when_writting / THREADS_PER_ROW;
+        int smem_write_xor = smem_write_row % ROWS_PER_XOR_PATTERN * COLS_PER_XOR_PATTERN;
+        int smem_write_col = (tidx_when_writting % THREADS_PER_ROW) ^ smem_write_xor;
+        int offset = smem_write_row * BYTES_PER_ROW + smem_write_col * BYTES_PER_STS + tail_bytes;
+        uint16_t dst_ij;
+        fmha::lds(dst_ij, this->smem_ + offset);
+        return dst_ij;
+    }
+
+    // Reset the read offset.
+    inline __device__ void reset_read_offset_from_init() {
+        this->smem_read_offset_ = this->smem_read_offset_init_;
+    }
+
     // The shared memory pointer.
     const uint32_t smem_;
     // The read offset. Reserve 4 offsets if needed.
     int smem_read_offset_;
+    // The read offset. Reserve 4 offsets if needed.
+    int smem_read_offset_init_;
     // The write offset.
     int smem_write_offset_;
     // The buffer base offset for read.
@@ -458,6 +484,8 @@ struct Smem_tile_row_a : public Smem_tile_without_skews<Cta_tile,
 
         // The shared memory offset.
         this->smem_read_offset_ = smem_read_row*Base::BYTES_PER_ROW_BEFORE_PACKING + smem_read_col*BYTES_PER_LDS;
+
+        this->smem_read_offset_init_ = this->smem_read_offset_;
     }
 
     // Rewind smem_read_offset for last LDS phase in main loop.
@@ -515,7 +543,6 @@ struct Smem_tile_row_a : public Smem_tile_without_skews<Cta_tile,
         // Reset the read offset.
         this->smem_read_offset_ ^= MASK * BYTES_PER_LDS * 2;
     }
-
 };
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -651,6 +678,8 @@ struct Smem_tile_col_b : public Smem_tile_without_skews<Cta_tile,
         smem_read_col ^= (tidx & 0x08) / 8;
         // The shared memory offset.
         this->smem_read_offset_ = smem_read_row*Base::BYTES_PER_ROW_BEFORE_PACKING + smem_read_col*BYTES_PER_LDS;
+
+        this->smem_read_offset_init_ = this->smem_read_offset_;
     }
 
     // Rewind smem_read_offset for last LDS phase in main loop.

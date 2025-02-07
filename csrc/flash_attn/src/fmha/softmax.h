@@ -526,6 +526,35 @@ struct Softmax : public Softmax_base<Cta_tile, Kernel_traits> {
         }
     }
 
+    // Pack the data to a fragment for the next GEMM.
+    template<typename elem_type=__half, int K, int M, int N>
+    inline __device__ void pack_dP_div_P(Fragment_a (&dPdivP)[K][M], const Accumulator (&frag_P)[M][N]) const {
+        #pragma unroll
+        for( int mi = 0; mi < M; ++mi ) {
+            #pragma unroll
+            for( int ki = 0; ki < K; ++ki ) {
+
+                // 1st row - 4 elements per row.
+                float tmp_00 = frag_P[mi][ki].elt(0) == 0.0f ? 0.0f : this->elt_[2 * mi + 0][4 * ki + 0] / frag_P[mi][ki].elt(0);
+                float tmp_01 = frag_P[mi][ki].elt(1) == 0.0f ? 0.0f : this->elt_[2 * mi + 0][4 * ki + 1] / frag_P[mi][ki].elt(1);
+                float tmp_02 = frag_P[mi][ki].elt(4) == 0.0f ? 0.0f : this->elt_[2 * mi + 0][4 * ki + 2] / frag_P[mi][ki].elt(4);
+                float tmp_03 = frag_P[mi][ki].elt(5) == 0.0f ? 0.0f : this->elt_[2 * mi + 0][4 * ki + 3] / frag_P[mi][ki].elt(5);
+
+                // 2nd row - 4 elements per row.
+                float tmp_10 = frag_P[mi][ki].elt(2) == 0.0f ? 0.0f : this->elt_[2 * mi + 1][4 * ki + 0] / frag_P[mi][ki].elt(2);
+                float tmp_11 = frag_P[mi][ki].elt(3) == 0.0f ? 0.0f : this->elt_[2 * mi + 1][4 * ki + 1] / frag_P[mi][ki].elt(3);
+                float tmp_12 = frag_P[mi][ki].elt(6) == 0.0f ? 0.0f : this->elt_[2 * mi + 1][4 * ki + 2] / frag_P[mi][ki].elt(6);
+                float tmp_13 = frag_P[mi][ki].elt(7) == 0.0f ? 0.0f : this->elt_[2 * mi + 1][4 * ki + 3] / frag_P[mi][ki].elt(7);
+
+                // Pack to 4 registers.
+                dPdivP[ki][mi].reg(0) = fmha::float2_pack<elem_type>(tmp_00, tmp_01);
+                dPdivP[ki][mi].reg(1) = fmha::float2_pack<elem_type>(tmp_10, tmp_11);
+                dPdivP[ki][mi].reg(2) = fmha::float2_pack<elem_type>(tmp_02, tmp_03);
+                dPdivP[ki][mi].reg(3) = fmha::float2_pack<elem_type>(tmp_12, tmp_13);
+            }
+        }
+    }
+
     // Scale FP32 fragments
     inline __device__ void unpack(const Accumulator (&acc)[MMAS_M][MMAS_N]) {
         const float scalef = reinterpret_cast<const float &>(this->params_scale_bmm1_);

@@ -36,8 +36,9 @@ namespace fmha {
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////
 
+// naive method
 template<typename Kernel_traits, typename elem_type_=__half>
-struct L2Dist_Q_K {
+struct L2Dist_Q_K_V1 {
     using Smem_tile_o = typename Kernel_traits::Smem_tile_o;
     using Smem_tile_q = typename Kernel_traits::Smem_tile_q;
     using Smem_tile_k = typename Kernel_traits::Smem_tile_k;
@@ -89,7 +90,7 @@ struct L2Dist_Q_K {
 
     static constexpr int ELTS_PER_ROW_P = Mma_tile_p::N_PER_MMA * Cta_tile_p::WARPS_N;  // 16*8 = 128
 
-    __device__ inline L2Dist_Q_K(char * smem_, const int tidx)
+    __device__ inline L2Dist_Q_K_V1(char * smem_, const int tidx)
         : smem_q(smem_, tidx), smem_k(smem_ + Smem_tile_q::BYTES_PER_TILE, tidx) {
         smem_q_ptr_ = (half *)smem_;
         smem_k_ptr_ = (half *)(smem_ + Smem_tile_q::BYTES_PER_TILE);
@@ -102,7 +103,7 @@ struct L2Dist_Q_K {
     }
 
     template<typename Acc, int M, int N>
-    __device__ inline void operator()(Acc (&acc_p)[M][N], int tidx, int l) {
+    __device__ inline void cal_l2(Acc (&acc_p)[M][N], int tidx=-1, int loop_step_idx=-1, int l=-1) {
         // Do this part of P = l2(Q - K).
         int warp_id = tidx / WARP_SIZE;
         int lane_id = tidx % WARP_SIZE;
@@ -125,16 +126,16 @@ struct L2Dist_Q_K {
                      * q:16x16, k:8*16
                     */
                     #pragma unroll
-                    for (int di = 0; di < 4; ++di) {
-                        int row = di < 2 ? lane_id >> 2 : (lane_id >> 2) + 8;
-                        int col = lane_id % 4 * 2 + (di & 0x1);
+                    for (int ri = 0; ri < 4; ++ri) {
+                        int row = ri < 2 ? lane_id >> 2 : (lane_id >> 2) + 8;
+                        int col = lane_id % 4 * 2 + (ri & 0x1);
                         half *q_row = this_warp_q + row * ELTS_PER_ROW_Q_K/*64*/;
                         half *k_row = this_warp_k + col * ELTS_PER_ROW_Q_K;
-                        cal_dist_pow_sum(&acc_p[mi][ni].elt(di), q_row, k_row, Mma_tile_p::K_PER_MMA/*16*/);
-                        // float temp = acc_p[mi][ni].elt(di);
+                        cal_dist_pow_sum(&acc_p[mi][ni].elt(ri), q_row, k_row, Mma_tile_p::K_PER_MMA/*16*/);
+                        // float temp = acc_p[mi][ni].elt(ri);
                         // if (blockIdx.x==0 && blockIdx.y==0 && blockIdx.z==0 && tidx==0 && l==0 && ki==3) {
                         //     printf("cal_l2: tidx= %d lane_id= %d l= %d, ki= %d acc_p[%d][%d].elt(%d)=%.3f, q_row[%d]={%.3f,%.3f,%3.f,%.3f,%.3f,%.3f,%3.f,%.3f}, k_row[%d]={%.3f,%.3f,%3.f,%.3f,%.3f,%.3f,%3.f,%.3f}\n",
-                        //         tidx,lane_id,l,ki,mi,ni,di,temp,row,
+                        //         tidx,lane_id,l,ki,mi,ni,ri,temp,row,
                         //         __half2float(q_row[0]),__half2float(q_row[1]),__half2float(q_row[2]),__half2float(q_row[3]),
                         //         __half2float(q_row[12]),__half2float(q_row[13]),__half2float(q_row[14]),__half2float(q_row[15]),col,
                         //         __half2float(k_row[0]),__half2float(k_row[1]),__half2float(k_row[2]),__half2float(k_row[3]),
@@ -148,12 +149,12 @@ struct L2Dist_Q_K {
                     */
                     this_warp_k += 8 * ELTS_PER_ROW_Q_K;  // 8 * 64
                     #pragma unroll
-                    for (int di = 0; di < 4; ++di) {
-                        int row = di < 2 ? lane_id >> 2 : (lane_id >> 2) + 8; // shit!!! the priority of "+" is greater than ">>"
-                        int col = lane_id % 4 * 2 + (di & 0x1);
+                    for (int ri = 0; ri < 4; ++ri) {
+                        int row = ri < 2 ? lane_id >> 2 : (lane_id >> 2) + 8; // shit!!! the priority of "+" is greater than ">>"
+                        int col = lane_id % 4 * 2 + (ri & 0x1);
                         half *q_row = this_warp_q + row * ELTS_PER_ROW_Q_K;
                         half *k_row = this_warp_k + col * ELTS_PER_ROW_Q_K;
-                        cal_dist_pow_sum(&acc_p[mi][ni].elt(4 + di), q_row, k_row, Mma_tile_p::K_PER_MMA/*16*/);
+                        cal_dist_pow_sum(&acc_p[mi][ni].elt(4 + ri), q_row, k_row, Mma_tile_p::K_PER_MMA/*16*/);
                     }
                 }
             }
@@ -163,10 +164,10 @@ struct L2Dist_Q_K {
         for (int mi = 0; mi < M; ++mi) {
             #pragma unroll
             for (int ni = 0; ni < N; ++ni) {
-                for (int di = 0; di < 8; ++di) {
-                    acc_p[mi][ni].elt(di) = -std::sqrt(acc_p[mi][ni].elt(di));
-                    // asm volatile("sqrt.approx.ftz.f32 %0, %1;" : "=f"(acc_p[mi][ni].elt(di)), "+f"(acc_p[mi][ni].elt(di))); // Little acceleration effect
-                    // acc_p[mi][ni].elt(di) = -acc_p[mi][ni].elt(di);
+                for (int ri = 0; ri < 8; ++ri) {
+                    acc_p[mi][ni].elt(ri) = -std::sqrt(acc_p[mi][ni].elt(ri));
+                    // asm volatile("sqrt.approx.ftz.f32 %0, %1;" : "=f"(acc_p[mi][ni].elt(ri)), "+f"(acc_p[mi][ni].elt(ri))); // Little acceleration effect
+                    // acc_p[mi][ni].elt(ri) = -acc_p[mi][ni].elt(ri);
                 }
             }
         }
@@ -185,9 +186,10 @@ private:
     }
 };
 
+
 template<typename Kernel_traits>
-constexpr size_t get_dynamic_smem_size_for_l2attn() {
-    return L2Dist_Q_K<Kernel_traits>::SMEM_BYTES;
+static constexpr size_t get_dynamic_smem_size_for_l2attn() {
+    return L2Dist_Q_K_V1<Kernel_traits>::SMEM_BYTES;
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////

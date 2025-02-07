@@ -38,7 +38,7 @@ namespace fmha {
 ////////////////////////////////////////////////////////////////////////////////////////////////////
 
 template<typename Kernel_traits, typename elem_type_=__half>
-struct L2Dist_dQ_dK {
+struct L2Dist_dQ_dK_V1 {
     // using elem_type = elem_type_;
     using elem_type = __half;
     
@@ -94,7 +94,7 @@ struct L2Dist_dQ_dK {
 
     ///////////////////////////////////////////////////
 
-    __device__ inline L2Dist_dQ_dK(char *smem_q_ptr, char *smem_k_ptr, char *smem_p_ptr, char *smem_dp_ptr, const int tidx) {
+    __device__ inline L2Dist_dQ_dK_V1(char *smem_q_ptr, char *smem_k_ptr, char *smem_p_ptr, char *smem_dp_ptr, const int tidx) {
         smem_q_ptr_ = (elem_type *)smem_q_ptr;
         smem_k_ptr_ = (elem_type *)smem_k_ptr;
         smem_p_ptr_ = (elem_type *)smem_p_ptr;
@@ -144,7 +144,7 @@ struct L2Dist_dQ_dK {
                      * 
                      * 
                      * ref: https://docs.nvidia.com/cuda/parallel-thread-execution/index.html#matrix-fragments-for-mma-m16n8k16-with-floating-point-type
-                     * for 0 <= di < 8:
+                     * for 0 <= ri < 8:
                      * ri=0: row = lane/4,      col = lane%4*2
                      * ri=1: row = lane/4,      col = lane%4*2 + 1
                      * ri=2: row = lane/4 + 8,  col = lane%4*2
@@ -229,7 +229,7 @@ struct L2Dist_dQ_dK {
                      * dK_{jt} = \sum_{i=0}^{15} \frac{Q_{it}-K_{jt}}{P_{ij}}*dP_{ij}, i \in [0,16), t \in [0,64), j \in [0,256)
                      * 
                      * ref: https://docs.nvidia.com/cuda/parallel-thread-execution/index.html#matrix-fragments-for-mma-m16n8k16-with-floating-point-type
-                     * for 0 <= di < 8:
+                     * for 0 <= ri < 8:
                      * ri=0: row = lane/4,      col = lane%4*2
                      * ri=1: row = lane/4,      col = lane%4*2 + 1
                      * ri=2: row = lane/4 + 8,  col = lane%4*2
